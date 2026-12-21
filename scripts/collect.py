@@ -284,20 +284,27 @@ _CNBC: dict[str, list] = {}
 
 
 def cnbc(sym: str, full: bool):
-    """Rendimenti governativi da CNBC (gratuito, non ufficiale): storico + ultimo dato."""
+    """Rendimenti governativi da CNBC (gratuito, non ufficiale): storico + ultimo dato.
+    Usa il grafico a 1 anno per i dati giornalieri e quello a 5 anni (settimanale) per il passato."""
     if sym in _CNBC:
         return _CNBC[sym], {}
-    rng = "5Y" if full else "1M"
-    out = {}
-    try:
-        d = jget(f"https://ts-api.cnbc.com/harmony/app/charts/{rng}.json?symbol={urllib.parse.quote(sym)}",
-                 source="CNBC", tries=2)
-        for b in (d.get("barData") or {}).get("priceBars") or []:
+    daily, weekly = {}, {}
+    for rng in (["5Y", "1Y", "1M"] if full else ["1M"]):
+        try:
+            d = jget(f"https://ts-api.cnbc.com/harmony/app/charts/{rng}.json?symbol={urllib.parse.quote(sym)}",
+                     source="CNBC", tries=2)
+        except RuntimeError:
+            continue
+        bars = (d.get("barData") or {}).get("priceBars") or []
+        pts = []
+        for b in bars:
             t, c = str(b.get("tradeTime", "")), _num(str(b.get("close", "")).replace("%", ""))
             if len(t) >= 8 and c is not None:
-                out[f"{t[:4]}-{t[4:6]}-{t[6:8]}"] = c
-    except RuntimeError:
-        pass
+                pts.append((f"{t[:4]}-{t[4:6]}-{t[6:8]}", c))
+        if pts:
+            print(f"  CNBC {sym} {rng}: {len(pts)} barre, da {pts[0][0]} a {pts[-1][0]}, "
+                  f"esempi {[(p[0], date.fromisoformat(p[0]).strftime('%a')) for p in pts[-4:]]}")
+        (weekly if rng == "5Y" else daily).update(dict(pts))
     try:
         q = jget("https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?"
                  + urllib.parse.urlencode({"symbols": sym, "requestMethod": "itv", "noform": 1,
@@ -308,20 +315,21 @@ def cnbc(sym: str, full: bool):
         lt = fq.get("last_time") or fq.get("last_timedate") or ""
         m = re.match(r"(\d{4}-\d{2}-\d{2})", lt)
         if v is not None:
-            out[m.group(1) if m else TODAY_ROME.isoformat()] = v
+            daily[m.group(1) if m else TODAY_ROME.isoformat()] = v
     except Exception:  # noqa: BLE001
         pass
-    if not out:
+    if not daily and not weekly:
         raise RuntimeError("CNBC: nessun dato")
-    # Le barre settimanali di CNBC sono datate sabato o domenica: le riporto al venerdì
-    # e le tengo solo dove manca il dato giornaliero di quel venerdì.
-    week = {d: v for d, v in out.items() if date.fromisoformat(d).weekday() < 5}
-    for d, v in sorted(out.items()):
+    # giornalieri: solo giorni feriali; settimanali (datati nel fine settimana) riportati al venerdì
+    # e usati solo prima dell'inizio dello storico giornaliero
+    out = {d: v for d, v in daily.items() if date.fromisoformat(d).weekday() < 5}
+    first_daily = min(out) if out else "9999-12-31"
+    for d, v in sorted(weekly.items()):
         dd = date.fromisoformat(d)
-        if dd.weekday() >= 5:
-            fri = (dd - timedelta(days=dd.weekday() - 4)).isoformat()
-            week.setdefault(fri, v)
-    _CNBC[sym] = sorted(week.items())
+        fri = (dd - timedelta(days=dd.weekday() - 4)).isoformat() if dd.weekday() >= 5 else d
+        if fri < first_daily:
+            out.setdefault(fri, v)
+    _CNBC[sym] = sorted(out.items())
     return _CNBC[sym], {}
 
 
