@@ -1,4 +1,4 @@
-/* Osservatorio Mercati — interfaccia. Legge i JSON prodotti dal motore in data/. */
+/* Osservatorio — interfaccia. Legge i JSON prodotti dal motore in data/. */
 {
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -65,11 +65,13 @@ const ok = q => q && q.last != null;
 /* ---------- testata ---------- */
 function stamp() {
   const el = $('#stamp');
+  const dl = new Date().toLocaleDateString('it-IT', {timeZone: ROME, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
+  $('#dateline').textContent = dl.charAt(0).toUpperCase() + dl.slice(1);
   if (!Q.generatedAt) { el.textContent = 'Dati non ancora disponibili'; return; }
   const g = new Date(Q.generatedAt), age = (Date.now() - g) / 60000;
   const okN = Q.filter(x => x.status === 'ok').length;
   el.innerHTML = `Dati delle <b>${esc(hm(g))}</b>${g.toDateString() !== new Date().toDateString() ? ' del ' + esc(g.toLocaleDateString('it-IT')) : ''} · ${okN}/${Q.length} strumenti aggiornati` +
-    (age > 120 ? ' · <b style="color:#ff6a60">motore in ritardo</b>' : '');
+    (age > 120 ? ' · <b class="late">motore in ritardo</b>' : '');
 }
 function ticker() {
   $('#ticker').innerHTML = TICK.map(id => QB[id]).filter(ok).map(q =>
@@ -105,9 +107,11 @@ function vOggi() {
   const BRIEF = ED || window.__brief;
   if (BRIEF) {
     const g = new Date(BRIEF.generatedAt);
-    $('#brief-meta').textContent = (ED ? 'Edizione archiviata di ' : 'Edizione di ') + `${dLong(BRIEF.date)}, ${ED ? 'generata' : 'aggiornata'} alle ${hm(g)}. Fatti con data e fonte, generati a regole dai dati.`;
-    $('#brief-lines').innerHTML = BRIEF.lines.map(l => `<li><span class="kind ${esc(l.kind)}">${esc(KIND[l.kind] || l.kind)}</span><div>${esc(l.text)}${
-      (l.ids.length || l.links.length) ? `<div class="refs">${l.ids.map(id => QB[id] ? `<a href="#mercati:${esc(id)}">${esc(short(QB[id].name))} ↗</a>` : '').join('')}${l.links.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">Fonte ↗</a>`).join('')}</div>` : ''}</div></li>`).join('');
+    const dd = dLong(BRIEF.date);
+    $('#brief-ed-l').textContent = (ED ? 'Edizione archiviata di ' : BRIEF.date === TODAY() ? 'Edizione di oggi, ' : 'Edizione di ') + dd;
+    $('#brief-meta').textContent = `${ED ? 'Generata' : 'Aggiornata'} alle ${hm(g)}. Fatti con data e fonte, ricavati a regole dai dati; le letture sono indicate come tali.`;
+    $('#brief-lines').innerHTML = BRIEF.lines.map((l, i) => `<li${i === 0 ? ' class="lead"' : ''}><span class="kind ${esc(l.kind)}">${esc(KIND[l.kind] || l.kind)}</span><div>${esc(l.text)}${
+      (l.ids.length || l.links.length) ? `<div class="refs">${l.ids.map(id => QB[id] ? `<a href="#mercati:${esc(id)}">${esc(short(QB[id].name))}</a>` : '').join('')}${l.links.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">Fonte</a>`).join('')}</div>` : ''}</div></li>`).join('');
     const c = BRIEF.coverage;
     $('#brief-cov').textContent = c ? `Copertura: ${c.available}/${c.total} strumenti.` + (c.missing.length ? ' Non disponibili: ' + c.missing.join(', ') + '.' : '') : '';
   } else $('#brief-lines').innerHTML = '<li class="empty">La guida non è ancora stata generata.</li>';
@@ -208,17 +212,21 @@ function draw(box, q, A, q2, B, per) {
   const di = new Map(dates.map((d, i) => [d, i]));
   const vf = v => rebased ? fmt(v, 1) : val(q, v);
   const paint = () => {
-    const W = plot.clientWidth || 600, H = plot.clientHeight || 300, L = 8, R = 62, T = 10, Bt = 24;
+    const W = plot.clientWidth || 600, H = plot.clientHeight || 300, L = 8, R = 72, T = 10, Bt = 24;
     const x = i => L + i / Math.max(1, dates.length - 1) * (W - L - R);
     const y = v => T + (1 - (v - mn) / (mx - mn)) * (H - T - Bt);
     const path = s => s.map((p, i) => (i ? 'L' : 'M') + x(di.get(p[0])).toFixed(1) + ',' + y(p[1]).toFixed(1)).join('');
     const ticks = [0, 1, 2, 3].map(k => mn + (mx - mn) * (k + .5) / 4);
-    const up = a.at(-1)[1] >= a[0][1];
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-    svg.innerHTML = ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text class="ax" x="${W - R + 6}" y="${y(t) + 4}">${esc(rebased ? fmt(t, 0) : fmt(t, q.unit === 'pt' && t > 100 ? 0 : q.dec))}</text>`).join('') +
+    const lastY = y(a.at(-1)[1]);
+    svg.innerHTML = ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text class="ax" x="${W - R + 6}" y="${y(t) + 4}"${Math.abs(y(t) - lastY) < 16 ? ' opacity="0"' : ''}>${esc(rebased ? fmt(t, 0) : fmt(t, q.unit === 'pt' && t > 100 ? 0 : q.dec))}</text>`).join('') +
       [0, Math.floor((dates.length - 1) / 2), dates.length - 1].map((i, k) => `<text class="ax" x="${x(i)}" y="${H - 6}" text-anchor="${['start', 'middle', 'end'][k]}">${esc(new Date(dates[i] + 'T12:00:00Z').toLocaleDateString('it-IT', {day: '2-digit', month: '2-digit', year: '2-digit'}))}</text>`).join('') +
-      (b.length > 1 ? `<path d="${path(b)}" fill="none" stroke="var(--mute)" stroke-width="1.6" stroke-dasharray="4 3"/>` : '') +
-      `<path d="${path(a)}" fill="none" stroke="${up ? 'var(--up)' : 'var(--down)'}" stroke-width="2"/><g data-h></g>`;
+      (b.length > 1 ? `<path d="${path(b)}" fill="none" stroke="var(--brass)" stroke-width="1.6" stroke-dasharray="5 4"/>` : '') +
+      `<path d="${path(a)}L${x(di.get(a.at(-1)[0])).toFixed(1)},${H - Bt}L${x(di.get(a[0][0])).toFixed(1)},${H - Bt}Z" fill="var(--series)" fill-opacity=".07"/>` +
+      `<path d="${path(a)}" fill="none" stroke="var(--series)" stroke-width="2" stroke-linejoin="round"/>` +
+      (() => { const lx = x(di.get(a.at(-1)[0])), ly = y(a.at(-1)[1]), tx = rebased ? fmt(a.at(-1)[1], 1) : fmt(a.at(-1)[1], q.dec);
+        return `<circle cx="${lx}" cy="${ly}" r="3.5" fill="var(--series)"/><rect x="${W - R + 2}" y="${ly - 9}" width="${R - 2}" height="18" rx="2" fill="var(--series)"/><text class="lastv" x="${W - R + 7}" y="${ly + 4}">${esc(tx)}</text>`; })() +
+      `<g data-h></g>`;
     const hg = svg.querySelector('[data-h]');
     const tip = plot.querySelector('.tip') || plot.appendChild(Object.assign(document.createElement('div'), {className: 'tip', hidden: true}));
     const ma = new Map(a), mb = new Map(b);
@@ -226,7 +234,7 @@ function draw(box, q, A, q2, B, per) {
       const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * W / r.width;
       const i = Math.max(0, Math.min(dates.length - 1, Math.round((px - L) / (W - L - R) * (dates.length - 1))));
       const d = dates[i], va = ma.get(d), vb = mb.get(d);
-      hg.innerHTML = `<line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${H - Bt}" stroke="var(--mute)"/>` + (va != null ? `<circle cx="${x(i)}" cy="${y(va)}" r="4" fill="var(--ink)"/>` : '');
+      hg.innerHTML = `<line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${H - Bt}" stroke="var(--mute)"/>` + (va != null ? `<circle cx="${x(i)}" cy="${y(va)}" r="4.5" fill="var(--sheet)" stroke="var(--series)" stroke-width="2"/>` : '');
       tip.hidden = false; tip.style.left = Math.max(70, Math.min(r.width - 70, x(i) * r.width / W)) + 'px';
       tip.textContent = `${new Date(d + 'T12:00:00Z').toLocaleDateString('it-IT')} · ${va != null ? vf(va) : '—'}${q2 && vb != null ? ' · ' + short(q2.name) + ' ' + (rebased ? fmt(vb, 1) : val(q2, vb)) : ''}`;
     };
@@ -237,7 +245,7 @@ function draw(box, q, A, q2, B, per) {
   const raw = A.filter(p => p[0] >= from), v0 = raw[0][1], v1 = raw.at(-1)[1], vals = raw.map(p => p[1]);
   const ch = q.unit === 'pt' ? sgn((v1 / v0 - 1) * 100, 2) + '%' : sgn((v1 - v0) * (q.unit === 'pct' ? 100 : 1), 0) + ' pb';
   foot.innerHTML = `<span>Variazione nel periodo: <b class="${cls(v1 - v0)}">${esc(ch)}</b> · min ${esc(val(q, Math.min(...vals)))} · max ${esc(val(q, Math.max(...vals)))} · ${raw.length} osservazioni</span>${q.sourceUrl ? `<a href="${esc(q.sourceUrl)}" target="_blank" rel="noopener">Verifica sulla fonte ↗</a>` : ''}`;
-  leg.innerHTML = q2 ? `<span><i style="background:var(--ink)"></i>${esc(short(q.name))}</span><span><i style="background:var(--mute)"></i>${esc(short(q2.name))}</span>${rebased ? '<span>base 100 a inizio periodo</span>' : ''}` : '';
+  leg.innerHTML = q2 ? `<span><i style="background:var(--series)"></i>${esc(short(q.name))}</span><span><i style="background:var(--brass)"></i>${esc(short(q2.name))}</span>${rebased ? '<span>base 100 a inizio periodo</span>' : ''}` : '';
 }
 
 /* ---------- MERCATI ---------- */
@@ -253,7 +261,7 @@ function vMercati(arg) {
 }
 function vTable(g, sel) {
   const rows = Q.filter(q => q.group === g);
-  $('#mtable').innerHTML = `<div class="scroll"><table class="tbl stack"><thead><tr><th>Strumento</th><th class="r">Ultimo</th><th class="r">Var.</th><th>Dato</th><th>Fonte</th></tr></thead><tbody>${rows.map(q => `
+  $('#mtable').innerHTML = `<div class="scroll"><table class="tbl mk"><thead><tr><th>Strumento</th><th class="r">Ultimo</th><th class="r">Var.</th><th>Dato</th><th>Fonte</th></tr></thead><tbody>${rows.map(q => `
     <tr class="click ${q.id === sel ? 'sel' : ''}" data-id="${esc(q.id)}" tabindex="0"><td class="nm">${esc(q.name)}</td>
     <td class="r num">${ok(q) ? esc(val(q)) : '—'}</td><td class="r num ${cls(chgNum(q))}">${ok(q) ? esc(chgTxt(q)) : '—'}</td>
     <td class="num">${q.status === 'assente' ? '<span class="dot bad"></span>non disponibile' : `<span class="dot ${q.status === 'vecchio' ? 'old' : ''}"></span>${esc(when(q))}`}</td>
@@ -284,7 +292,7 @@ function vVol(arg) {
 const nst = {src: '', tag: '', q: '', off: false};
 function newsLi(n) {
   const d = n.date ? new Date(n.date) : null;
-  return `<li><a class="h" href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)} ↗</a><div class="m">${n.official ? '<span class="off">Ufficiale</span>' : ''}<span>${esc(n.source)}</span>${d ? `<span class="num">${esc(d.toLocaleDateString('it-IT', {day: 'numeric', month: 'short', timeZone: ROME}))} ${esc(hm(d))}</span>` : ''}${n.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div></li>`;
+  return `<li><a class="h" href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}<span class="ext" aria-hidden="true">↗</span></a><div class="m"><span class="src">${esc(n.source)}</span>${n.official ? '<span class="off">Ufficiale</span>' : ''}${d ? `<span class="num">${esc(d.toLocaleDateString('it-IT', {day: 'numeric', month: 'short', timeZone: ROME}))} ${esc(hm(d))}</span>` : ''}${n.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div></li>`;
 }
 function vNews() {
   const items = NEWS?.items || [];
@@ -412,7 +420,7 @@ function vFonti() {
   $('#st-src').innerHTML = `<thead><tr><th>Fonte</th><th class="r">Risposte</th><th class="r">Errori</th><th>Ultimo errore</th></tr></thead><tbody>${src.map(([k, v]) =>
     `<tr><td><span class="dot ${v.ok ? (v.fail ? 'old' : '') : 'bad'}"></span>${esc(k)}</td><td class="r num">${v.ok}</td><td class="r num">${v.fail}</td><td class="src">${esc(v.lastError || '—')}</td></tr>`).join('')}</tbody>`;
   $('#st-inst').innerHTML = `<thead><tr><th>Strumento</th><th>Stato</th><th>Dato</th><th>Fonte usata</th><th>Catena delle fonti</th></tr></thead><tbody>${Q.map(q =>
-    `<tr><td class="nm">${esc(q.name)}</td><td><span class="dot ${q.status === 'ok' ? '' : q.status === 'vecchio' ? 'old' : 'bad'}"></span>${esc({ok: 'aggiornato', vecchio: 'ultimo dato salvato', assente: 'non disponibile'}[q.status])}</td><td class="num">${esc(q.asOf ? dShort(q.asOf) : '—')}</td><td class="src">${q.sourceUrl ? `<a href="${esc(q.sourceUrl)}" target="_blank" rel="noopener">${esc(q.source)} ↗</a>` : esc(q.source || '—')}</td><td class="src">${esc((q.chain || []).join(' → '))}</td></tr>`).join('')}</tbody>`;
+    `<tr><td class="nm">${esc(q.name)}</td><td data-l="Stato"><span class="dot ${q.status === 'ok' ? '' : q.status === 'vecchio' ? 'old' : 'bad'}"></span>${esc({ok: 'aggiornato', vecchio: 'ultimo dato salvato', assente: 'non disponibile'}[q.status])}</td><td class="num" data-l="Dato">${esc(q.asOf ? dShort(q.asOf) : '—')}</td><td class="src" data-l="Fonte usata">${q.sourceUrl ? `<a href="${esc(q.sourceUrl)}" target="_blank" rel="noopener">${esc(q.source)} ↗</a>` : esc(q.source || '—')}</td><td class="src" data-l="Catena">${esc((q.chain || []).join(' → '))}</td></tr>`).join('')}</tbody>`;
 }
 
 /* ---------- avvio e aggiornamento ---------- */

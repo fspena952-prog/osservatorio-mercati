@@ -3,23 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Osservatorio Mercati</title>
+<title>Osservatorio</title>
 <meta name="description" content="Osservatorio personale sui mercati: guida del mattino, quotazioni, tassi, volatilità, notizie e calendario macro, con fonte e data su ogni dato.">
-<meta name="theme-color" content="#111417">
+<meta name="theme-color" content="#0F1B2D">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="preload" href="fonts/newsreader-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/ibm-plex-sans-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="top">
-  <div class="wrap top-in">
-    <a class="brand" href="#oggi"><span class="mark" aria-hidden="true"></span>Osservatorio Mercati</a>
-    <div class="stamp" id="stamp">Caricamento dati…</div>
+<header class="mast">
+  <div class="wrap mast-in">
+    <a class="brand" href="#oggi" aria-label="Osservatorio, vai a Oggi"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><circle cx="29" cy="35" r="20" fill="none" stroke="#F3EEE4" stroke-width="5.2"/><line x1="29" y1="35" x2="49.5" y2="14.5" stroke="#C9A468" stroke-width="3.4" stroke-linecap="round"/><circle cx="29" cy="35" r="3.2" fill="#C9A468"/><circle cx="54" cy="10" r="4.2" fill="#C9A468"/></svg><span class="wm"><b>Osservatorio</b><small>Mercati, tassi e agenda per la consulenza</small></span></a>
+    <div class="dateline"><span class="d" id="dateline"></span><span class="stamp" id="stamp">Caricamento dati…</span></div>
   </div>
+</header>
+<div class="bar">
   <nav class="wrap tabs" aria-label="Sezioni">
     <a href="#oggi" data-v="oggi">Oggi</a>
     <a href="#mercati" data-v="mercati">Mercati</a>
@@ -30,7 +31,7 @@
     <a href="#fonti" data-v="fonti">Fonti</a>
   </nav>
   <div class="ticker" id="ticker" aria-label="Quotazioni principali"></div>
-</header>
+</div>
 
 <main class="wrap">
 
@@ -40,6 +41,7 @@
     <article class="brief panel" aria-labelledby="h-brief">
       <div class="brief-head">
         <div>
+          <p class="edition" id="brief-ed-l">Edizione di oggi</p>
           <h1 id="h-brief">Guida del consulente</h1>
           <p class="sub" id="brief-meta">Mercati, tassi, notizie e agenda in poche righe.</p>
         </div>
@@ -182,7 +184,7 @@
 </main>
 
 <footer class="foot">
-  <div class="wrap">Osservatorio Mercati · ogni dato riporta fonte e data · letture indicative, da contestualizzare · non è consulenza finanziaria</div>
+  <div class="wrap"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="29" cy="35" r="20" fill="none" stroke="#F3EEE4" stroke-width="5.2"/><line x1="29" y1="35" x2="49.5" y2="14.5" stroke="#C9A468" stroke-width="3.4" stroke-linecap="round"/><circle cx="29" cy="35" r="3.2" fill="#C9A468"/><circle cx="54" cy="10" r="4.2" fill="#C9A468"/></svg><b>OSSERVATORIO</b><span>Ogni dato riporta fonte e data. Le letture sono indicative e vanno contestualizzate; non costituiscono consulenza né raccomandazione.</span></div>
 </footer>
 
 <script src="app.js"></script>

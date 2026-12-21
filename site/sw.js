@@ -1,5 +1,5 @@
 // Service worker minimo: rete prima, copia di riserva della pagina se offline.
-const C = 'oss-v1';
+const C = 'oss-v2';
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(['./', 'index.html', 'style.css', 'app.js']).catch(() => {}))); });
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {

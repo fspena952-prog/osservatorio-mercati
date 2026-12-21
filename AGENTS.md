@@ -45,6 +45,13 @@ Catena per ogni strumento: fonte primaria → riserve → ultimo dato salvato (s
 - Mantieni il sito senza framework e senza passaggi di build; niente librerie esterne se non servono davvero.
 - Per aggiungere uno strumento: una riga `inst(...)` in `scripts/collect.py` con la sua catena di fonti; il sito lo mostra da solo nel gruppo indicato.
 
+## Identità visiva (non stravolgerla)
+
+- Nome: OSSERVATORIO. Logo: anello avorio (la «O») con un traguardo in ottone che punta a una stella, come uno strumento d'osservazione. È disegnato in SVG dentro `index.html` e in `icon.svg`.
+- Colori: notte `#0F1B2D` (testata e piede), ottone `#C9A468` su fondo scuro e `#8A6830` su fondo chiaro (accento, usato con parsimonia), avorio `#F3EEE4`, carta rosata `#FBF0E8` solo per la Guida (richiamo ai quotidiani economici), serie dei grafici `#1D3F70`. Rialzi e ribassi: verde `#0C7653`, rosso `#B3261E`. Tutti i colori sono variabili in `style.css`, con versione per il tema scuro.
+- Caratteri, ospitati in `site/fonts/` (licenza OFL, nessuna chiamata a Google): Newsreader per titoli, Guida e grandi numeri; IBM Plex Sans (anche nella larghezza stretta) per dati, tabelle e comandi.
+- Stile: filetti sottili invece di riquadri arrotondati e ombre; etichette in minuscolo, non in maiuscolo; niente nuovi colori o caratteri senza motivo.
+
 ## Come verificare una modifica
 
 1. `python scripts/mock_run.py`: genera dati simulati in `site/data/` (solo per prova locale, mai da pubblicare); con `MOCK_FAIL=fred,stooq` simula fonti che non rispondono.
