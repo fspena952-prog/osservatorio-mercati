@@ -161,8 +161,14 @@ def fred(series_id: str, full: bool):
         d = jget(url, source="FRED", tries=2)
         out = [(o["date"], _num(o["value"])) for o in d.get("observations", [])]
     else:
+        if DEAD.get("fred.stlouisfed.org", 0) >= 2:
+            raise RuntimeError("FRED: serve la chiave API gratuita (FRED_API_KEY)")
         url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}&cosd={start}"
-        txt = http(url, source="FRED", tries=1, timeout=15).decode("utf-8", "replace")
+        try:
+            txt = http(url, source="FRED", tries=1, timeout=15).decode("utf-8", "replace")
+        except RuntimeError:
+            DEAD["fred.stlouisfed.org"] = DEAD.get("fred.stlouisfed.org", 0) + 1
+            raise RuntimeError("FRED: accesso negato senza chiave API gratuita (FRED_API_KEY)")
         out = []
         for row in list(csv.reader(io.StringIO(txt)))[1:]:
             if len(row) >= 2:
@@ -217,6 +223,30 @@ def ecb(flow: str, key: str, full: bool):
             out.append((d, v))
     if not out:
         raise RuntimeError("BCE: nessun dato")
+    return sorted(out), {}
+
+
+def nyfed(field: str, full: bool):
+    """Federal Reserve Bank of New York, API pubblica dei tassi di riferimento (EFFR):
+    contiene anche l'intervallo obiettivo dei Fed Funds (targetRateFrom/targetRateTo)."""
+    last = "https://markets.newyorkfed.org/api/rates/unsecured/effr/last/30.json"
+    d = None
+    if full:
+        start = (TODAY_ROME - timedelta(days=365 * 10)).isoformat()
+        try:
+            d = jget("https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?"
+                     f"startDate={start}&endDate={TODAY_ROME.isoformat()}", source="Fed di New York", tries=2)
+        except RuntimeError:
+            d = None
+    if not d or not d.get("refRates"):
+        d = jget(last, source="Fed di New York")
+    out = []
+    for r in d.get("refRates", []):
+        v = _num(r.get(field))
+        if v is not None and r.get("effectiveDate"):
+            out.append((r["effectiveDate"], v))
+    if not out:
+        raise RuntimeError("Fed di New York: nessun dato")
     return sorted(out), {}
 
 
@@ -338,11 +368,11 @@ def stoxx(sym: str, full: bool):
 
 FETCHERS = {"yahoo": yahoo, "fred": fred, "treasury": treasury, "ecb": ecb,
             "bundesbank": bundesbank, "stooq": stooq, "cboe": cboe, "stoxx": stoxx,
-            "cnbc": cnbc, "cnbcspread": cnbcspread}
+            "cnbc": cnbc, "cnbcspread": cnbcspread, "nyfed": nyfed}
 
 SOURCE_LABEL = {"yahoo": "Yahoo Finance", "fred": "FRED", "treasury": "Tesoro USA",
                 "ecb": "BCE Data API", "bundesbank": "Bundesbank", "stooq": "Stooq",
-                "cboe": "Cboe", "stoxx": "STOXX", "cnbc": "CNBC", "cnbcspread": "CNBC (calcolo)",
+                "cboe": "Cboe", "stoxx": "STOXX", "cnbc": "CNBC", "cnbcspread": "CNBC (calcolo)", "nyfed": "Fed di New York",
                 "calc": "Calcolo", "prev": "Ultimo dato salvato"}
 
 
@@ -359,6 +389,7 @@ def src_url(kind: str, arg) -> str:
         "stoxx": "https://stoxx.com/index/v2tx/",
         "cnbc": f"https://www.cnbc.com/quotes/{a}",
         "cnbcspread": "https://www.cnbc.com/quotes/IT10Y-IT",
+        "nyfed": "https://www.newyorkfed.org/markets/reference-rates/effr",
     }.get(kind, "")
 
 
@@ -397,7 +428,10 @@ inst("dfr", "BCE · tasso sui depositi", G_RT, "pct",
      note="Livello ufficiale BCE. La data è quella di entrata in vigore; la variazione è l'ultima decisa.")
 inst("estr", "€STR", G_RT, "pct", [("ecb", ("EST", "B.EU000A2X2A25.WT"))], dec=3,
      note="Riferito al giorno operativo precedente.")
-inst("fed", "Fed Funds · limite superiore", G_RT, "pct", [("fred", "DFEDTARU")], dec=2, policy=True)
+inst("fed", "Fed Funds · limite superiore", G_RT, "pct", [("nyfed", "targetRateTo"), ("fred", "DFEDTARU")],
+     dec=2, policy=True, note="Limite superiore dell'intervallo obiettivo, dalla Fed di New York.")
+inst("effr", "Fed Funds effettivo (EFFR)", G_RT, "pct", [("nyfed", "percentRate")], dec=2,
+     note="Tasso effettivo sui Fed Funds pubblicato dalla Fed di New York, riferito al giorno operativo precedente.")
 inst("ust2", "Treasury 2 anni", G_RT, "pct", [("fred", "DGS2"), ("treasury", "2 Yr")], dec=3,
      merge=[("treasury", "2 Yr")])
 inst("ust10", "Treasury 10 anni", G_RT, "pct", [("fred", "DGS10"), ("treasury", "10 Yr"), ("yahoo", "^TNX")],
