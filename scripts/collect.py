@@ -605,7 +605,7 @@ def collect_instruments():
 
 def build_quote(it, s, meta, used, stale, errors, prevq):
     q = {k: it[k] for k in ("id", "name", "group", "unit", "ccy", "note", "dec", "policy")}
-    q["chain"] = [SOURCE_LABEL[k] for k, _ in it["src"]] + [SOURCE_LABEL[k] for k, _ in it["merge"]]
+    q["chain"] = list(dict.fromkeys([SOURCE_LABEL[k] for k, _ in it["src"]] + [SOURCE_LABEL[k] for k, _ in it["merge"]]))
     if not s:
         q.update(status="assente", errors=errors)
         return q
