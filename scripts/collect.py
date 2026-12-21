@@ -22,6 +22,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 
 ROME = ZoneInfo("Europe/Rome")
@@ -683,7 +684,6 @@ FEEDS = [
     ("Il Sole 24 Ore", "https://www.ilsole24ore.com/rss/finanza.xml", False),
     ("Il Sole 24 Ore", "https://www.ilsole24ore.com/rss/economia.xml", False),
     ("Investing Italia", "https://it.investing.com/rss/news.rss", False),
-    ("FocusRisparmio", "https://www.focusrisparmio.com/rss", False),
     ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_topstories", False),
     ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_marketpulse", False),
     ("CNBC", "https://www.cnbc.com/id/20910258/device/rss/rss.html", False),
@@ -737,6 +737,75 @@ def strip_tags(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+class FocusNewsParser(HTMLParser):
+    """Legge solo le schede editoriali della pagina News di FocusRisparmio."""
+
+    def __init__(self):
+        super().__init__()
+        self.cards = []
+        self.card = self.field = self.end_tag = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        classes = (attrs.get("class") or "").split()
+        if tag == "article" and "CardList" in classes:
+            self.card = {"title": "", "summary": "", "day": "", "href": ""}
+            self.field = None
+        if self.card is None:
+            return
+        if tag == "a" and "CardList__link" in classes:
+            self.card["href"] = attrs.get("href") or ""
+            self.field, self.end_tag = "title", tag
+        elif "CardList__date" in classes:
+            self.field, self.end_tag = "day", tag
+        elif "CardList__abstract" in classes:
+            self.field, self.end_tag = "summary", tag
+
+    def handle_data(self, data):
+        if self.card is not None and self.field:
+            self.card[self.field] += data
+
+    def handle_endtag(self, tag):
+        if tag == self.end_tag:
+            self.field = None
+        if tag == "article" and self.card is not None:
+            self.cards.append(self.card)
+            self.card = self.field = None
+
+
+def focus_news(raw: bytes):
+    parser = FocusNewsParser()
+    parser.feed(raw.decode("utf-8", "replace"))
+    parser.close()
+    months = "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre".split()
+    items = []
+    for card in parser.cards:
+        link = urllib.parse.urljoin("https://www.focusrisparmio.com/", card["href"].strip())
+        u = urllib.parse.urlsplit(link)
+        title = " ".join(card["title"].split())
+        if not title or u.scheme != "https" or u.netloc != "www.focusrisparmio.com" or not u.path.startswith("/news/"):
+            continue
+        label = " ".join(card["day"].split())
+        try:
+            d, m, y = label.lower().split()
+            published = date(int(y), months.index(m) + 1, int(d))
+        except ValueError:
+            published = None
+        if published and (TODAY_ROME - published).days > 10:
+            continue
+        desc = " ".join(card["summary"].split())
+        tags = [t for t, rx in TOPICS if re.search(rx, f"{title} {desc}".lower())]
+        # La pagina indica il giorno, senza l'ora di pubblicazione.
+        items.append({"source": "FocusRisparmio", "official": False, "title": title,
+                      "url": u._replace(fragment="").geturl(), "date": None,
+                      "dateOnly": published.isoformat() if published else None,
+                      "summary": ((label + " · " if published else "") + desc)[:240].strip(" ·"),
+                      "tags": tags})
+    if not items:
+        raise ValueError("FocusRisparmio: nessuna scheda News recente riconosciuta")
+    return items
+
+
 def collect_news():
     items, seen = [], set()
     srcstat = {}
@@ -773,7 +842,24 @@ def collect_news():
             items.append({"source": name, "official": official, "title": title, "url": link,
                           "date": dt.isoformat() if dt else None, "summary": desc, "tags": tags})
             st["count"] += 1
-    items.sort(key=lambda x: x["date"] or "", reverse=True)
+    name = "FocusRisparmio"
+    source = f"Notizie · {name}"
+    try:
+        raw = http("https://www.focusrisparmio.com/news", timeout=15, tries=2)
+        cards = focus_news(raw)
+        count = 0
+        for item in cards:
+            if item["url"] in seen or NOISE.search(item["title"]):
+                continue
+            seen.add(item["url"])
+            items.append(item)
+            count += 1
+        srcstat[name] = {"ok": True, "count": count}
+        mark(source, True)
+    except Exception as e:  # Un errore HTML non deve bloccare gli altri feed.
+        srcstat[name] = {"ok": False, "count": 0, "error": str(e)[:100]}
+        mark(source, False, str(e)[:120])
+    items.sort(key=lambda x: x["date"] or x.get("dateOnly") or "", reverse=True)
     return {"checkedAt": NOW.isoformat(), "sources": srcstat, "items": items[:250]}
 
 
@@ -1011,3 +1097,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
