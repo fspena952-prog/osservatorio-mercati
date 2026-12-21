@@ -5,10 +5,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          t(){ echo "== $1"; curl -sS -m 25 -A "$2" -o /tmp/o -w "%{http_code} %{size_download}B %{time_total}s\n" "$3" || echo FAIL; head -c 300 /tmp/o; echo; }
-          t "fred curl UA" "curl/8.5.0" "https://fred.stlouisfed.org/graph/fredgraph.csv?id=BAMLH0A0HYM2&cosd=2026-12-01"
-          t "fred python UA" "Python-urllib/3.12" "https://fred.stlouisfed.org/graph/fredgraph.csv?id=BAMLH0A0HYM2&cosd=2026-12-01"
-          t "fred chrome UA" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36" "https://fred.stlouisfed.org/graph/fredgraph.csv?id=BAMLH0A0HYM2&cosd=2026-12-01"
-          t "fred series page" "curl/8.5.0" "https://fred.stlouisfed.org/series/BAMLH0A0HYM2"
-          t "nyfed effr" "curl/8.5.0" "https://markets.newyorkfed.org/api/rates/unsecured/effr/last/2.json"
-          t "alfred" "curl/8.5.0" "https://alfred.stlouisfed.org/graph/fredgraph.csv?id=BAMLH0A0HYM2"
+          curl -sS -m 25 -A "curl/8.5.0" -o p.html "https://fred.stlouisfed.org/series/BAMLH0A0HYM2"
+          grep -o 'series-meta-observation[^<]*<[^<]*<[^<]*<[^<]*' p.html | head -8
+          grep -oE 'observation[^"]{0,40}' p.html | sort | uniq -c | head -15
+          grep -oE '/graph/[a-zA-Z/_.]+\?[^"]{0,80}' p.html | sort -u | head -10
+          echo == graph api
+          curl -sS -m 20 -A "curl/8.5.0" -w "\n%{http_code}\n" "https://fred.stlouisfed.org/graph/api/series/?id=BAMLH0A0HYM2" | head -c 400; echo
+          echo == fredgraph json
+          curl -sS -m 20 -A "curl/8.5.0" -w "\n%{http_code}\n" "https://fred.stlouisfed.org/graph/fredgraph.xlsx?id=BAMLH0A0HYM2" | head -c 100; echo
+          echo == data txt
+          curl -sS -m 20 -A "curl/8.5.0" -w "\n%{http_code}\n" "https://fred.stlouisfed.org/data/BAMLH0A0HYM2.txt" | tail -c 300; echo
+          echo == downloaddata
+          curl -sS -m 20 -A "curl/8.5.0" -w "\n%{http_code}\n" "https://fred.stlouisfed.org/series/BAMLH0A0HYM2/downloaddata/BAMLH0A0HYM2.csv" | tail -c 200; echo
