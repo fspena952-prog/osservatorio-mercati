@@ -1,0 +1,64 @@
+name: Aggiorna e pubblica
+
+on:
+  schedule:
+    # Orari in UTC: ogni 30 minuti dalle 6 alle 23 ora italiana nei giorni feriali
+    - cron: "7,37 5-22 * * 1-5"
+    # Fine settimana: mattina e pomeriggio (cripto e notizie)
+    - cron: "17 8,16 * * 0,6"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["site/**", "scripts/**", ".github/workflows/**"]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  aggiorna:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Raccolta dati
+        env:
+          PREV_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: python scripts/collect.py
+
+      - name: Archivio giornaliero della Guida
+        run: |
+          d=$(TZ=Europe/Rome date +%F); h=$(TZ=Europe/Rome date +%H)
+          mkdir -p archive
+          if [ ! -f "archive/guida-$d.json" ] && [ "$h" -ge 7 ]; then
+            cp site/data/briefing.json "archive/guida-$d.json"
+            git config user.name "osservatorio-bot"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add archive
+            git commit -m "Guida del consulente del $d"
+            git push || echo "push non riuscito, riprovo al prossimo giro"
+          fi
+          mkdir -p site/data/archivio
+          cp archive/*.json site/data/archivio/ 2>/dev/null || true
+          ls site/data/archivio | sort -r | python3 -c "import sys,json;print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))" > site/data/archivio.json
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

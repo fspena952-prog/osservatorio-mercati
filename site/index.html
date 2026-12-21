@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Osservatorio Mercati</title>
+<meta name="description" content="Osservatorio personale sui mercati: guida del mattino, quotazioni, tassi, volatilità, notizie e calendario macro, con fonte e data su ogni dato.">
+<meta name="theme-color" content="#111417">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="#oggi"><span class="mark" aria-hidden="true"></span>Osservatorio Mercati</a>
+    <div class="stamp" id="stamp">Caricamento dati…</div>
+  </div>
+  <nav class="wrap tabs" aria-label="Sezioni">
+    <a href="#oggi" data-v="oggi">Oggi</a>
+    <a href="#mercati" data-v="mercati">Mercati</a>
+    <a href="#volatilita" data-v="volatilita">Volatilità</a>
+    <a href="#notizie" data-v="notizie">Notizie</a>
+    <a href="#calendario" data-v="calendario">Calendario</a>
+    <a href="#screener" data-v="screener">Screener</a>
+    <a href="#fonti" data-v="fonti">Fonti</a>
+  </nav>
+  <div class="ticker" id="ticker" aria-label="Quotazioni principali"></div>
+</header>
+
+<main class="wrap">
+
+<!-- OGGI -->
+<section class="view" id="v-oggi">
+  <div class="today">
+    <article class="brief panel" aria-labelledby="h-brief">
+      <div class="brief-head">
+        <div>
+          <h1 id="h-brief">Guida del consulente</h1>
+          <p class="sub" id="brief-meta">Mercati, tassi, notizie e agenda in poche righe.</p>
+        </div>
+        <select id="brief-ed" aria-label="Edizione" hidden></select>
+      </div>
+      <ol class="lines" id="brief-lines"></ol>
+      <p class="fine" id="brief-cov"></p>
+    </article>
+    <aside class="strips panel" aria-labelledby="h-strips">
+      <div class="strips-head">
+        <h2 id="h-strips">I tuoi preferiti</h2>
+        <button class="btn ghost small" id="fav-edit" type="button">Modifica</button>
+      </div>
+      <div id="fav-picker" class="picker" hidden></div>
+      <div id="strips"></div>
+    </aside>
+  </div>
+  <div class="two">
+    <section class="panel">
+      <div class="row-head"><h2>Agenda di oggi</h2><a href="#calendario">Calendario completo</a></div>
+      <div id="today-agenda" class="agenda"></div>
+    </section>
+    <section class="panel">
+      <div class="row-head"><h2>Ultime notizie</h2><a href="#notizie">Tutte le notizie</a></div>
+      <ul id="today-news" class="news compact"></ul>
+    </section>
+  </div>
+</section>
+
+<!-- MERCATI -->
+<section class="view" id="v-mercati" hidden>
+  <div class="chartbox panel" id="chart-m"></div>
+  <section class="panel">
+    <div class="row-head"><h2>Il mercato in una tabella</h2><span class="fine">Tocca uno strumento per il grafico</span></div>
+    <div class="chips scroll" id="groups" role="tablist"></div>
+    <div id="mtable"></div>
+  </section>
+</section>
+
+<!-- VOLATILITÀ -->
+<section class="view" id="v-volatilita" hidden>
+  <div class="chartbox panel" id="chart-v"></div>
+  <section class="panel">
+    <div class="row-head"><h2>Come leggere gli indici di volatilità</h2></div>
+    <div class="vgrid" id="vgrid"></div>
+    <p class="fine">Soglie indicative del VIX usate nella Guida: sotto 15 bassa, 15–20 nella norma, 20–30 elevata, sopra 30 stress. Il livello misura l'incertezza attesa, non la direzione del mercato.</p>
+  </section>
+</section>
+
+<!-- NOTIZIE -->
+<section class="view" id="v-notizie" hidden>
+  <section class="panel">
+    <div class="row-head"><h2>Notizie, notizia dopo notizia</h2><span class="fine" id="news-meta"></span></div>
+    <div class="filters">
+      <input id="news-q" type="search" placeholder="Cerca un tema, una società, una parola" aria-label="Cerca nelle notizie">
+      <label class="check"><input id="news-off" type="checkbox"> Solo comunicati ufficiali</label>
+    </div>
+    <div class="chips scroll" id="news-src"></div>
+    <div class="chips scroll" id="news-tag"></div>
+    <ul id="news-list" class="news"></ul>
+    <p class="fine">I temi sono assegnati automaticamente per parole chiave. I titoli restano nella lingua originale; l'articolo completo può richiedere un abbonamento.</p>
+  </section>
+</section>
+
+<!-- CALENDARIO -->
+<section class="view" id="v-calendario" hidden>
+  <section class="panel">
+    <div class="row-head"><h2>Calendario macro</h2><span class="fine" id="cal-meta"></span></div>
+    <div class="filters">
+      <div class="daynav">
+        <button class="btn" id="cal-prev" type="button" aria-label="Giorno precedente">‹</button>
+        <strong id="cal-day"></strong>
+        <button class="btn" id="cal-next" type="button" aria-label="Giorno successivo">›</button>
+        <button class="btn ghost" id="cal-today" type="button">Oggi</button>
+      </div>
+      <select id="cal-imp" aria-label="Importanza">
+        <option value="-1">Tutte le importanze</option>
+        <option value="0">Media e alta</option>
+        <option value="1">Solo alta</option>
+      </select>
+    </div>
+    <div class="chips scroll" id="cal-ctry"></div>
+    <div id="cal-list" class="cal"></div>
+    <p class="fine">Orari italiani. Lo scostamento confronta il dato effettivo con il consenso: dice quanto il dato ha sorpreso, non se la notizia è buona o cattiva.</p>
+  </section>
+  <section class="panel">
+    <div class="row-head"><h2>Eventi specialistici</h2><span class="fine">Fonti originali</span></div>
+    <div class="links" id="spec-links"></div>
+  </section>
+</section>
+
+<!-- SCREENER -->
+<section class="view" id="v-screener" hidden>
+  <section class="panel">
+    <div class="row-head"><h2>Stock screener</h2><span class="fine">Risultati su Finviz, in una nuova scheda</span></div>
+    <form id="tick-form" class="filters">
+      <input id="tick" type="text" placeholder="Ticker USA, es. AAPL" aria-label="Ticker" autocapitalize="characters">
+      <button class="btn" type="submit">Apri scheda titolo</button>
+    </form>
+    <form id="scr-form" class="scr"></form>
+    <div class="scr-actions">
+      <a class="btn primary" id="scr-go" href="https://finviz.com/screener.ashx?v=111" rel="noopener">Mostra i risultati</a>
+      <button class="btn" type="button" id="scr-save">Salva ricerca</button>
+      <button class="btn ghost" type="button" id="scr-reset">Azzera</button>
+    </div>
+    <div id="scr-saved" class="saved"></div>
+    <p class="fine">Finviz copre i titoli quotati negli Stati Uniti. Le ricerche salvate restano solo in questo browser.</p>
+  </section>
+</section>
+
+<!-- FONTI -->
+<section class="view" id="v-fonti" hidden>
+  <section class="panel">
+    <div class="row-head"><h2>Stato delle fonti</h2><span class="fine" id="st-meta"></span></div>
+    <div id="st-sum" class="stsum"></div>
+    <div class="scroll"><table class="tbl" id="st-src"></table></div>
+  </section>
+  <section class="panel">
+    <div class="row-head"><h2>Strumenti e catena delle fonti</h2></div>
+    <p class="fine">Per ogni strumento il motore prova le fonti nell'ordine indicato. Se tutte falliscono mostra l'ultimo dato salvato con la sua data, segnalato come non aggiornato. Nessun numero viene stimato o inventato.</p>
+    <div class="scroll"><table class="tbl stack" id="st-inst"></table></div>
+  </section>
+  <section class="panel">
+    <div class="row-head"><h2>Come funziona</h2></div>
+    <ul class="plain">
+      <li>Un motore automatico su GitHub raccoglie i dati ogni 30 minuti nei giorni feriali dalle 7 alle 23 (ora italiana) e due volte al giorno nel fine settimana, anche quando nessuno apre la pagina.</li>
+      <li>Fonti ufficiali dove esistono gratuitamente: BCE, Federal Reserve (FRED), Tesoro USA, Bundesbank, Cboe. Per indici, cambi, materie prime, ETF e cripto: Yahoo Finance, fonte gratuita non ufficiale, con dati indicativi e talvolta ritardati.</li>
+      <li>La Guida del consulente è generata a regole dai dati disponibili e dai titoli dei feed: riporta fatti con data e fonte, non previsioni. Le letture sono etichettate come tali.</li>
+      <li>Dati a scopo informativo; non costituiscono consulenza né raccomandazione.</li>
+    </ul>
+    <h3>Installarla come app</h3>
+    <ul class="plain">
+      <li>iPhone e iPad (Safari): tasto Condividi, poi «Aggiungi alla schermata Home».</li>
+      <li>Android (Chrome): menu ⋮, poi «Aggiungi a schermata Home» o «Installa app».</li>
+      <li>Computer (Chrome o Edge): icona di installazione nella barra degli indirizzi. Su un PC aziendale le policy potrebbero bloccarla.</li>
+    </ul>
+  </section>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">Osservatorio Mercati · ogni dato riporta fonte e data · letture indicative, da contestualizzare · non è consulenza finanziaria</div>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
