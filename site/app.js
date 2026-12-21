@@ -171,7 +171,7 @@ function chartBox(boxSel, pool, defId, key) {
       <div class="plot" data-r="plot"><svg role="img" aria-label="Grafico storico di ${esc(q.name)}"></svg></div>
       <div class="ch-foot" data-r="foot"></div>
       <div class="cmp"><label for="cmp-${key}">Confronta con</label><select id="cmp-${key}" data-r="cmp">${opts(Q.filter(x => x.id !== st.id), st.cmp, 'Nessun confronto')}</select><div class="legend" data-r="leg"></div></div>
-      ${q.note ? `<div class="note">${esc(q.note)}</div>` : ''}${q.status === 'assente' && q.errors?.length ? `<div class="note">Fonti provate senza successo: ${esc(q.errors.join(' · '))}</div>` : ''}`;
+      ${q.next ? `<div class="note"><b>Già deciso:</b> ${esc(val(q, q.next.value))} dal ${esc(dShort(q.next.from))}.</div>` : ''}${q.note ? `<div class="note">${esc(q.note)}</div>` : ''}${q.status === 'assente' && q.errors?.length ? `<div class="note">Fonti provate senza successo: ${esc(q.errors.join(' · '))}</div>` : ''}`;
     box.querySelector('[data-r=sel]').onchange = e => { location.hash = (key === 'v' ? 'volatilita:' : 'mercati:') + e.target.value; };
     box.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { st.per = b.dataset.p; render(); });
     box.querySelector('[data-r=cmp]').onchange = e => { st.cmp = e.target.value; render(); };
@@ -256,7 +256,7 @@ function vTable(g, sel) {
     <tr class="click ${q.id === sel ? 'sel' : ''}" data-id="${esc(q.id)}" tabindex="0"><td class="nm">${esc(q.name)}</td>
     <td class="r num">${ok(q) ? esc(val(q)) : '—'}</td><td class="r num ${cls(chgNum(q))}">${ok(q) ? esc(chgTxt(q)) : '—'}</td>
     <td class="num">${q.status === 'assente' ? '<span class="dot bad"></span>non disponibile' : `<span class="dot ${q.status === 'vecchio' ? 'old' : ''}"></span>${esc(when(q))}`}</td>
-    <td class="src">${esc(q.source || '—')}</td></tr>`).join('')}</tbody></table></div>`;
+    <td class="src">${esc(q.source || '—')}${q.next ? `<br>${esc(val(q, q.next.value))} dal ${esc(dShort(q.next.from))}` : ''}</td></tr>`).join('')}</tbody></table></div>`;
   $$('#mtable tr.click').forEach(tr => {
     const go = () => { location.hash = (g === 'Volatilità' ? 'volatilita:' : 'mercati:') + tr.dataset.id; };
     tr.onclick = go; tr.onkeydown = e => { if (e.key === 'Enter') go(); };

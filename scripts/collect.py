@@ -146,6 +146,9 @@ def yahoo(sym: str, full: bool):
         out = [p for p in out if p[0] != dkey] + [(dkey, rp)]
         out.sort()
         m = {"time": dt.astimezone(UTC).isoformat(), "intraday": (NOW - dt) < timedelta(minutes=40)}
+        pct = _num(meta.get("regularMarketChangePercent"))
+        if pct is not None:
+            m["chgPct"] = pct
     return out, m
 
 
@@ -539,6 +542,8 @@ def collect_instruments():
         # integrazione con fonte ufficiale piu' recente (es. Tesoro USA)
         if got and it["merge"]:
             for kind, arg in it["merge"]:
+                if used and used[0] == kind:
+                    continue
                 try:
                     s, _ = FETCHERS[kind](arg, full)
                     got = merge_series(got, s)
@@ -569,11 +574,20 @@ def build_quote(it, s, meta, used, stale, errors, prevq):
     if not s:
         q.update(status="assente", errors=errors)
         return q
+    upcoming = None
+    today = TODAY_ROME.isoformat()
+    if s[-1][0] > today:
+        past = [p for p in s if p[0] <= today]
+        if past:
+            upcoming = {"value": s[-1][1], "from": s[-1][0]}
+            s = past
     last_d, last = s[-1]
     prev = s[-2][1] if len(s) > 1 else None
     last = round(last, 6)
     prev = round(prev, 6) if prev is not None else None
     q.update(last=last, prev=prev, asOf=last_d, status="vecchio" if stale else "ok", errors=errors)
+    if upcoming:
+        q["next"] = upcoming
     if meta.get("time"):
         q["time"] = meta["time"]
         q["intraday"] = bool(meta.get("intraday"))
@@ -585,6 +599,12 @@ def build_quote(it, s, meta, used, stale, errors, prevq):
         else:
             q["chg"] = last - prev
             q["chgPct"] = (last / prev - 1) * 100 if prev else None
+    if it["unit"] == "pt" and meta.get("chgPct") is not None and last_d == s[-1][0]:
+        # variazione dichiarata dalla fonte rispetto alla chiusura precedente
+        pc = meta["chgPct"]
+        q["chgPct"] = pc
+        q["prev"] = round(last / (1 + pc / 100), 6) if pc != -100 else None
+        q["chg"] = last - q["prev"] if q["prev"] is not None else None
     kind = used[0] if used else None
     q["source"] = SOURCE_LABEL.get(kind, "")
     if used and len(used) > 2:
@@ -802,7 +822,9 @@ def build_briefing(Q, news, cal):
     eq = [q for q in eq if q and q.get("chgPct") is not None]
     if eq:
         up = sum(1 for q in eq if q["chgPct"] > 0)
-        parts = ", ".join(f"{q['name']} {sgn(q['chgPct'], 2)}%" for q in eq)
+        parts = ", ".join(f"{q['name']} {sgn(q['chgPct'], 2)}%"
+                          + ("" if q["asOf"] == TODAY_ROME.isoformat() else f" ({date.fromisoformat(q['asOf']):%d/%m})")
+                          for q in eq)
         tone = ("prevalgono i rialzi" if up >= len(eq) * 0.7 else
                 "prevalgono i ribassi" if up <= len(eq) * 0.3 else "andamento misto")
         add("fatto", f"Azionario, {tone}: {parts}.", [q["id"] for q in eq])
@@ -832,7 +854,10 @@ def build_briefing(Q, news, cal):
                      f"{dlabel(hy)}.", ["hy_us"])
     rates_cb = [q for q in (ok(Q, "dfr"), ok(Q, "fed")) if q]
     if rates_cb:
-        add("fatto", "Tassi ufficiali: " + "; ".join(f"{q['name']} {fmt(q['last'], 2)}%" for q in rates_cb) + ".",
+        add("fatto", "Tassi ufficiali: " + "; ".join(
+            f"{q['name']} {fmt(q['last'], 2)}%" + (f", {fmt(q['next']['value'], 2)}% dal "
+                                                    f"{date.fromisoformat(q['next']['from']):%d/%m}" if q.get("next") else "")
+            for q in rates_cb) + ".",
             [q["id"] for q in rates_cb])
     items = news.get("items", [])
     recent = [n for n in items if n.get("date") and (NOW - datetime.fromisoformat(n["date"])) < timedelta(hours=72)]
