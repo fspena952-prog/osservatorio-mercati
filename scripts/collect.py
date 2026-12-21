@@ -303,7 +303,7 @@ def cnbc(sym: str, full: bool):
                 pts.append((f"{t[:4]}-{t[4:6]}-{t[6:8]}", c))
         if pts:
             print(f"  CNBC {sym} {rng}: {len(pts)} barre, da {pts[0][0]} a {pts[-1][0]}, "
-                  f"esempi {[(p[0], date.fromisoformat(p[0]).strftime('%a')) for p in pts[-4:]]}")
+                  f"ultimi {[(p[0], date.fromisoformat(p[0]).strftime('%a'), p[1]) for p in pts[-7:]]}")
         (weekly if rng == "5Y" else daily).update(dict(pts))
     try:
         q = jget("https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?"
