@@ -56,6 +56,13 @@ jobs:
           cp archive/*.json site/data/archivio/ 2>/dev/null || true
           ls site/data/archivio | sort -r | python3 -c "import sys,json;print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))" > site/data/archivio.json
 
+      - name: Copia dei dati per controllo
+        uses: actions/upload-artifact@v4
+        with:
+          name: dati
+          path: site/data
+          retention-days: 2
+
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
