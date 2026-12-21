@@ -914,6 +914,14 @@ def main():
             print(f"  {q['status']:8} {q['name']}: {'; '.join(q.get('errors', []))}")
     for k, v in STATUS.items():
         print(f"  fonte {k}: ok {v['ok']} · errori {v['fail']} {v['lastError']}")
+    print("\nGUIDA DEL CONSULENTE")
+    for ln in brief["lines"]:
+        print(f"  [{ln['kind']}] {ln['text']}")
+    print("\nQUOTAZIONI")
+    for q in Q.values():
+        if q.get("last") is not None:
+            print(f"  {q['name'][:34]:34} {q['last']:>14.4f} {q.get('chgPct') or q.get('chg') or 0:>9.2f} "
+                  f"{q['asOf']} {q.get('time', '')[:16]:16} {q.get('source', '')}")
     return 0
 
 
