@@ -126,7 +126,7 @@ function vOggi() {
   // notizie
   const items = (NEWS?.items || []).slice(0, 40);
   const pick = [...items.filter(n => n.official).slice(0, 2), ...items.filter(n => !n.official && n.tags.length)].slice(0, 7);
-  $('#today-news').innerHTML = pick.sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(newsLi).join('') || '<li class="empty">Nessuna notizia disponibile.</li>';
+  $('#today-news').innerHTML = pick.sort((a, b) => nKey(b).localeCompare(nKey(a))).map(newsLi).join('') || '<li class="empty">Nessuna notizia disponibile.</li>';
 }
 async function strips() {
   const fav = store.get('fav', DEF_FAV).filter(id => QB[id]);
@@ -290,9 +290,11 @@ function vVol(arg) {
 
 /* ---------- NOTIZIE ---------- */
 const nst = {src: '', tag: '', q: '', off: false};
+const nKey = n => n.date || n.dateOnly || '';
+const nDay = n => n.date ? romeDay(new Date(n.date)) : n.dateOnly || '';
 function newsLi(n) {
   const d = n.date ? new Date(n.date) : null;
-  return `<li><a class="h" href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}<span class="ext" aria-hidden="true">↗</span></a><div class="m"><span class="src">${esc(n.source)}</span>${n.official ? '<span class="off">Ufficiale</span>' : ''}${d ? `<span class="num">${esc(d.toLocaleDateString('it-IT', {day: 'numeric', month: 'short', timeZone: ROME}))} ${esc(hm(d))}</span>` : ''}${n.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div></li>`;
+  return `<li><a class="h" href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}<span class="ext" aria-hidden="true">↗</span></a><div class="m"><span class="src">${esc(n.source)}</span>${n.official ? '<span class="off">Ufficiale</span>' : ''}${d ? `<span class="num">${esc(d.toLocaleDateString('it-IT', {day: 'numeric', month: 'short', timeZone: ROME}))} ${esc(hm(d))}</span>` : n.dateOnly ? `<span class="num">${esc(dShort(n.dateOnly))}</span>` : ''}${n.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div></li>`;
 }
 function vNews() {
   const items = NEWS?.items || [];
@@ -310,7 +312,7 @@ function vNews() {
   const list = items.filter(n => (!nst.src || n.source === nst.src) && (!nst.tag || n.tags.includes(nst.tag)) && (!nst.off || n.official) && (!qq || (n.title + ' ' + n.summary).toLowerCase().includes(qq))).slice(0, 150);
   let last = '', html = '';
   for (const n of list) {
-    const day = n.date ? romeDay(new Date(n.date)) : '';
+    const day = nDay(n);
     if (day !== last) { last = day; html += `<li class="day">${esc(day === TODAY() ? 'Oggi' : day ? dLong(day) : 'Senza data')}</li>`; }
     html += newsLi(n);
   }

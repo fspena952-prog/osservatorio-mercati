@@ -21,7 +21,7 @@ Tutti sotto `https://fspena952-prog.github.io/osservatorio-mercati/data/`, aggio
 
 - `quotes.json`: `{generatedAt, instruments:[...]}`. Ogni strumento: `id, name, group, unit` (`pt` prezzo/punti, `pct` rendimento in %, `bp` punti base), `dec, ccy, last, prev, chg` (per `pct` e `bp` in punti base), `chgPct` (solo `pt`), `asOf` (data AAAA-MM-GG), `time` (ISO, se in giornata), `intraday, status` (`ok`, `vecchio` = ultimo dato salvato, `assente`), `source, sourceUrl, chain` (fonti in ordine), `note, policy` (tassi ufficiali: `asOf` = data di entrata in vigore), `next` (`{value, from}` per un tasso già deciso ma non ancora in vigore), `errors`.
 - `hist/<id>.json`: `{id, full, d:[["AAAA-MM-GG", valore], ...]}`, fino a 20 anni.
-- `news.json`: `{checkedAt, sources:{nome:{ok,count,error}}, items:[{source, official, title, url, date, summary, tags}]}`.
+- `news.json`: `{checkedAt, sources:{nome:{ok,count,error}}, items:[{source, official, title, url, date, summary, tags, dateOnly?}]}`. `date` è ISO con ora oppure `null`; le fonti senza ora (FocusRisparmio, letta dalla pagina News perché non ha un feed RSS) hanno `dateOnly` (AAAA-MM-GG).
 - `calendar.json`: `{source, sourceUrl, checkedAt, events:[{id, title, country, date (UTC ISO), period, actual, forecast, previous, unit, scale, importance (-1 bassa, 0 media, 1 alta), source}]}`.
 - `briefing.json`: `{date, generatedAt, lines:[{kind (fatto|lettura|titolo|agenda), text, ids, links}], coverage}`.
 - `status.json`: esito di ogni fonte e conteggi degli strumenti.
