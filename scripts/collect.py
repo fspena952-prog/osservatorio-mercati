@@ -369,9 +369,9 @@ def src_url(kind: str, arg) -> str:
 I = []
 
 
-def inst(id, name, group, unit, src, ccy="", note="", scale=1.0, dec=2, merge=None):
+def inst(id, name, group, unit, src, ccy="", note="", scale=1.0, dec=2, merge=None, policy=False):
     I.append(dict(id=id, name=name, group=group, unit=unit, src=src, ccy=ccy, note=note,
-                  scale=scale, dec=dec, merge=merge or []))
+                  scale=scale, dec=dec, merge=merge or [], policy=policy))
 
 
 G_EQ, G_RT, G_FX, G_CR, G_CM, G_ETF, G_FS, G_VOL = (
@@ -393,10 +393,11 @@ inst("n225", "Nikkei 225", G_EQ, "pt", [("yahoo", "^N225"), ("fred", "NIKKEI225"
 inst("hsi", "Hang Seng", G_EQ, "pt", [("yahoo", "^HSI")], "HKD")
 
 inst("dfr", "BCE · tasso sui depositi", G_RT, "pct",
-     [("ecb", ("FM", "B.U2.EUR.4F.KR.DFR.LEV"))], dec=2, note="Livello ufficiale BCE.")
+     [("ecb", ("FM", "B.U2.EUR.4F.KR.DFR.LEV"))], dec=2, policy=True,
+     note="Livello ufficiale BCE. La data è quella di entrata in vigore; la variazione è l'ultima decisa.")
 inst("estr", "€STR", G_RT, "pct", [("ecb", ("EST", "B.EU000A2X2A25.WT"))], dec=3,
      note="Riferito al giorno operativo precedente.")
-inst("fed", "Fed Funds · limite superiore", G_RT, "pct", [("fred", "DFEDTARU")], dec=2)
+inst("fed", "Fed Funds · limite superiore", G_RT, "pct", [("fred", "DFEDTARU")], dec=2, policy=True)
 inst("ust2", "Treasury 2 anni", G_RT, "pct", [("fred", "DGS2"), ("treasury", "2 Yr")], dec=3,
      merge=[("treasury", "2 Yr")])
 inst("ust10", "Treasury 10 anni", G_RT, "pct", [("fred", "DGS10"), ("treasury", "10 Yr"), ("yahoo", "^TNX")],
@@ -569,7 +570,7 @@ def collect_instruments():
 
 
 def build_quote(it, s, meta, used, stale, errors, prevq):
-    q = {k: it[k] for k in ("id", "name", "group", "unit", "ccy", "note", "dec")}
+    q = {k: it[k] for k in ("id", "name", "group", "unit", "ccy", "note", "dec", "policy")}
     q["chain"] = [SOURCE_LABEL[k] for k, _ in it["src"]] + [SOURCE_LABEL[k] for k, _ in it["merge"]]
     if not s:
         q.update(status="assente", errors=errors)

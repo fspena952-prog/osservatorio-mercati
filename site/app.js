@@ -54,6 +54,7 @@ const chgNum = q => q.unit === 'pt' ? q.chgPct : q.chg;
 const cls = v => v == null ? 'flat' : v > 0.0001 ? 'up' : v < -0.0001 ? 'down' : 'flat';
 function when(q) {
   if (!q.asOf) return '';
+  if (q.policy) return 'in vigore dal ' + dShort(q.asOf);
   if (q.intraday && q.time) return 'oggi ' + hm(new Date(q.time));
   const t = TODAY();
   if (q.asOf === t) return q.time ? 'oggi ' + hm(new Date(q.time)) : 'oggi';
@@ -165,9 +166,9 @@ function chartBox(boxSel, pool, defId, key) {
       <div class="ch-top"><select aria-label="Strumento" data-r="sel">${opts(pool(), st.id)}</select>
         <div class="periods" role="group" aria-label="Periodo">${Object.keys(PER).map(p => `<button type="button" class="chip" data-p="${p}" aria-pressed="${p === st.per}">${p}</button>`).join('')}</div></div>
       <div class="readout"><div class="big num">${ok(q) ? esc(val(q)) : '—'}${q.ccy ? `<small>${esc(q.ccy)}</small>` : ''}</div>
-        <div class="delta num ${cls(chgNum(q))}">${ok(q) ? esc(chgTxt(q)) : ''}<small>${q.unit === 'pt' ? 'variazione giornaliera' : 'variazione giornaliera in punti base'}</small></div></div>
+        <div class="delta num ${cls(chgNum(q))}">${ok(q) ? esc(chgTxt(q)) : ''}<small>${q.policy ? 'ultima variazione decisa' : q.unit === 'pt' ? 'variazione giornaliera' : 'variazione giornaliera in punti base'}</small></div></div>
       <div class="meta">${q.status === 'vecchio' ? '<span class="badge warn">Non aggiornato</span>' : q.status === 'assente' ? '<span class="badge warn">Non disponibile</span>' : q.intraday ? '<span class="badge">In giornata</span>' : '<span class="badge">Ultima chiusura</span>'}
-        ${esc(q.source || '')}${q.asOf ? ' · dato del ' + esc(dShort(q.asOf)) : ''}${q.time ? ' ' + esc(hm(new Date(q.time))) : ''}</div>
+        ${esc(q.source || '')}${q.asOf ? (q.policy ? ' · in vigore dal ' : ' · dato del ') + esc(dShort(q.asOf)) : ''}${q.time ? ' ' + esc(hm(new Date(q.time))) : ''}</div>
       <div class="plot" data-r="plot"><svg role="img" aria-label="Grafico storico di ${esc(q.name)}"></svg></div>
       <div class="ch-foot" data-r="foot"></div>
       <div class="cmp"><label for="cmp-${key}">Confronta con</label><select id="cmp-${key}" data-r="cmp">${opts(Q.filter(x => x.id !== st.id), st.cmp, 'Nessun confronto')}</select><div class="legend" data-r="leg"></div></div>
