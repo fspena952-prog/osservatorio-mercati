@@ -40,6 +40,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 
 STATUS: dict[str, dict] = {}  # fonte -> esito
+DEAD: dict[str, int] = {}  # host -> timeout consecutivi (dopo 2 l'host viene saltato)
 
 
 # --------------------------------------------------------------------------
@@ -51,6 +52,11 @@ def http(url: str, headers: dict | None = None, timeout: int = 20, tries: int = 
     h = {"User-Agent": UA, "Accept": "*/*", "Accept-Language": "it-IT,it;q=0.9,en;q=0.8"}
     if headers:
         h.update(headers)
+    host = urllib.parse.urlparse(url).netloc
+    if DEAD.get(host, 0) >= 2:
+        if source:
+            mark(source, False, "host non raggiungibile in questo giro")
+        raise RuntimeError(f"{host}: saltato, non risponde")
     last = None
     for i in range(tries):
         try:
@@ -59,9 +65,14 @@ def http(url: str, headers: dict | None = None, timeout: int = 20, tries: int = 
                 data = r.read()
             if source:
                 mark(source, True)
+            DEAD[host] = 0
             return data
         except Exception as e:  # noqa: BLE001
             last = e
+            if isinstance(e, TimeoutError) or "timed out" in str(e):
+                DEAD[host] = DEAD.get(host, 0) + 1
+                if DEAD[host] >= 2:
+                    break
             code = getattr(e, "code", None)
             if code in (400, 401, 403, 404):
                 break  # inutile riprovare
@@ -144,11 +155,11 @@ def fred(series_id: str, full: bool):
         url = ("https://api.stlouisfed.org/fred/series/observations?"
                + urllib.parse.urlencode({"series_id": series_id, "api_key": FRED_KEY,
                                          "file_type": "json", "observation_start": start}))
-        d = jget(url, source="FRED")
+        d = jget(url, source="FRED", tries=2)
         out = [(o["date"], _num(o["value"])) for o in d.get("observations", [])]
     else:
         url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}&cosd={start}"
-        txt = http(url, source="FRED").decode("utf-8", "replace")
+        txt = http(url, source="FRED", tries=1, timeout=15).decode("utf-8", "replace")
         out = []
         for row in list(csv.reader(io.StringIO(txt)))[1:]:
             if len(row) >= 2:
@@ -156,23 +167,27 @@ def fred(series_id: str, full: bool):
     return [(a, b) for a, b in out if b is not None], {}
 
 
-_TREASURY_CACHE: dict[int, list[dict]] = {}
+_TREASURY_CACHE: dict[tuple, list[dict]] = {}
 
 
 def treasury(column: str, full: bool):
-    """Curva par ufficiale del Tesoro USA (anno corrente + precedente)."""
+    """Curve ufficiali del Tesoro USA. column: '10 Yr' (nominale) o 'real:10 YR' (reale)."""
+    kind = "daily_treasury_yield_curve"
+    if column.startswith("real:"):
+        kind, column = "daily_treasury_real_yield_curve", column[5:]
+    years = range(TODAY_ROME.year - (4 if full else 0), TODAY_ROME.year + 1)
     rows = []
-    for yr in (TODAY_ROME.year - 1, TODAY_ROME.year):
-        if yr not in _TREASURY_CACHE:
+    for yr in years:
+        if (kind, yr) not in _TREASURY_CACHE:
             url = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
-                   f"daily-treasury-rates.csv/{yr}/all?type=daily_treasury_yield_curve"
+                   f"daily-treasury-rates.csv/{yr}/all?type={kind}"
                    f"&field_tdr_date_value={yr}&page&_format=csv")
             try:
                 txt = http(url, source="Tesoro USA").decode("utf-8", "replace")
-                _TREASURY_CACHE[yr] = list(csv.DictReader(io.StringIO(txt)))
+                _TREASURY_CACHE[(kind, yr)] = list(csv.DictReader(io.StringIO(txt)))
             except RuntimeError:
-                _TREASURY_CACHE[yr] = []
-        rows += _TREASURY_CACHE[yr]
+                _TREASURY_CACHE[(kind, yr)] = []
+        rows += _TREASURY_CACHE[(kind, yr)]
     out = []
     for r in rows:
         try:
@@ -232,6 +247,53 @@ def stooq(sym: str, full: bool):
     return out, {}
 
 
+_CNBC: dict[str, list] = {}
+
+
+def cnbc(sym: str, full: bool):
+    """Rendimenti governativi da CNBC (gratuito, non ufficiale): storico + ultimo dato."""
+    if sym in _CNBC:
+        return _CNBC[sym], {}
+    rng = "5Y" if full else "1M"
+    out = {}
+    try:
+        d = jget(f"https://ts-api.cnbc.com/harmony/app/charts/{rng}.json?symbol={urllib.parse.quote(sym)}",
+                 source="CNBC", tries=2)
+        for b in (d.get("barData") or {}).get("priceBars") or []:
+            t, c = str(b.get("tradeTime", "")), _num(str(b.get("close", "")).replace("%", ""))
+            if len(t) >= 8 and c is not None:
+                out[f"{t[:4]}-{t[4:6]}-{t[6:8]}"] = c
+    except RuntimeError:
+        pass
+    try:
+        q = jget("https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?"
+                 + urllib.parse.urlencode({"symbols": sym, "requestMethod": "itv", "noform": 1,
+                                           "partnerId": 2, "fund": 1, "exthrs": 1, "output": "json"}),
+                 source="CNBC", tries=2)
+        fq = q["FormattedQuoteResult"]["FormattedQuote"][0]
+        v = _num(str(fq.get("last", "")).replace("%", ""))
+        lt = fq.get("last_time") or fq.get("last_timedate") or ""
+        m = re.match(r"(\d{4}-\d{2}-\d{2})", lt)
+        if v is not None:
+            out[m.group(1) if m else TODAY_ROME.isoformat()] = v
+    except Exception:  # noqa: BLE001
+        pass
+    if not out:
+        raise RuntimeError("CNBC: nessun dato")
+    _CNBC[sym] = sorted(out.items())
+    return _CNBC[sym], {}
+
+
+def cnbcspread(pair, full: bool):
+    a, _ = cnbc(pair[0], full)
+    b, _ = cnbc(pair[1], full)
+    db = dict(b)
+    out = [(d, round((v - db[d]) * 100, 2)) for d, v in a if d in db]
+    if not out:
+        raise RuntimeError("CNBC: date comuni mancanti")
+    return out, {}
+
+
 def cboe(name: str, full: bool):
     url = f"https://cdn.cboe.com/api/global/us_indices/daily_prices/{name}_History.csv"
     txt = http(url, source="Cboe").decode("utf-8", "replace")
@@ -272,11 +334,13 @@ def stoxx(sym: str, full: bool):
 
 
 FETCHERS = {"yahoo": yahoo, "fred": fred, "treasury": treasury, "ecb": ecb,
-            "bundesbank": bundesbank, "stooq": stooq, "cboe": cboe, "stoxx": stoxx}
+            "bundesbank": bundesbank, "stooq": stooq, "cboe": cboe, "stoxx": stoxx,
+            "cnbc": cnbc, "cnbcspread": cnbcspread}
 
 SOURCE_LABEL = {"yahoo": "Yahoo Finance", "fred": "FRED", "treasury": "Tesoro USA",
                 "ecb": "BCE Data API", "bundesbank": "Bundesbank", "stooq": "Stooq",
-                "cboe": "Cboe", "stoxx": "STOXX", "calc": "Calcolo", "prev": "Ultimo dato salvato"}
+                "cboe": "Cboe", "stoxx": "STOXX", "cnbc": "CNBC", "cnbcspread": "CNBC (calcolo)",
+                "calc": "Calcolo", "prev": "Ultimo dato salvato"}
 
 
 def src_url(kind: str, arg) -> str:
@@ -290,6 +354,8 @@ def src_url(kind: str, arg) -> str:
         "stooq": f"https://stooq.com/q/?s={a}",
         "cboe": "https://www.cboe.com/tradable-products/vix/vix-historical-data",
         "stoxx": "https://stoxx.com/index/v2tx/",
+        "cnbc": f"https://www.cnbc.com/quotes/{a}",
+        "cnbcspread": "https://www.cnbc.com/quotes/IT10Y-IT",
     }.get(kind, "")
 
 
@@ -328,20 +394,24 @@ inst("dfr", "BCE · tasso sui depositi", G_RT, "pct",
 inst("estr", "€STR", G_RT, "pct", [("ecb", ("EST", "B.EU000A2X2A25.WT"))], dec=3,
      note="Riferito al giorno operativo precedente.")
 inst("fed", "Fed Funds · limite superiore", G_RT, "pct", [("fred", "DFEDTARU")], dec=2)
-inst("ust2", "Treasury 2 anni", G_RT, "pct", [("fred", "DGS2")], dec=3, merge=[("treasury", "2 Yr")])
-inst("ust10", "Treasury 10 anni", G_RT, "pct", [("fred", "DGS10"), ("yahoo", "^TNX")], dec=3,
-     merge=[("treasury", "10 Yr")])
-inst("ust30", "Treasury 30 anni", G_RT, "pct", [("fred", "DGS30"), ("yahoo", "^TYX")], dec=3,
-     merge=[("treasury", "30 Yr")])
+inst("ust2", "Treasury 2 anni", G_RT, "pct", [("fred", "DGS2"), ("treasury", "2 Yr")], dec=3,
+     merge=[("treasury", "2 Yr")])
+inst("ust10", "Treasury 10 anni", G_RT, "pct", [("fred", "DGS10"), ("treasury", "10 Yr"), ("yahoo", "^TNX")],
+     dec=3, merge=[("treasury", "10 Yr")])
+inst("ust30", "Treasury 30 anni", G_RT, "pct", [("fred", "DGS30"), ("treasury", "30 Yr"), ("yahoo", "^TYX")],
+     dec=3, merge=[("treasury", "30 Yr")])
 inst("bund10", "Bund 10 anni", G_RT, "pct",
-     [("bundesbank", "D.I.ZST.ZI.EUR.S1311.B.A604.R10XX.R.A.A._Z._Z.A"), ("stooq", "10dey.b")], dec=3,
-     note="Bundesbank: rendimento dei titoli federali a 10 anni di vita residua.")
-inst("btp10", "BTP 10 anni", G_RT, "pct", [("stooq", "10ity.b")], dec=3)
-inst("spread", "Spread BTP–Bund", G_RT, "bp", [("calc", ("btp10", "bund10"))], dec=1,
-     note="Calcolato: BTP 10 anni meno Bund 10 anni, sulle date comuni.")
+     [("bundesbank", "D.I.ZST.ZI.EUR.S1311.B.A604.R10XX.R.A.A._Z._Z.A"), ("cnbc", "DE10Y-DE"),
+      ("stooq", "10dey.b")], dec=3,
+     note="Bundesbank: rendimento dei titoli federali a 10 anni di vita residua (dato ufficiale, del giorno precedente).")
+inst("btp10", "BTP 10 anni", G_RT, "pct", [("cnbc", "IT10Y-IT"), ("stooq", "10ity.b")], dec=3,
+     note="Benchmark decennale italiano da CNBC, fonte gratuita non ufficiale.")
+inst("spread", "Spread BTP–Bund", G_RT, "bp",
+     [("cnbcspread", ("IT10Y-IT", "DE10Y-DE")), ("calc", ("btp10", "bund10"))], dec=1,
+     note="Differenza tra i benchmark decennali italiano e tedesco della stessa fonte (CNBC), sulle date comuni.")
 inst("curve", "Curva USA 10–2", G_RT, "bp", [("fred", "T10Y2Y"), ("calc", ("ust10", "ust2"))],
      scale=100, dec=0)
-inst("tips10", "Tasso reale USA 10 anni", G_RT, "pct", [("fred", "DFII10")], dec=2)
+inst("tips10", "Tasso reale USA 10 anni", G_RT, "pct", [("fred", "DFII10"), ("treasury", "real:10 YR")], dec=2)
 inst("ig_us", "Spread IG USA · OAS", G_RT, "bp", [("fred", "BAMLC0A0CM")], scale=100, dec=0)
 inst("hy_us", "Spread HY USA · OAS", G_RT, "bp", [("fred", "BAMLH0A0HYM2")], scale=100, dec=0)
 inst("hy_eu", "Spread HY euro · OAS", G_RT, "bp", [("fred", "BAMLHE00EHYIOAS")], scale=100, dec=0)
@@ -455,6 +525,8 @@ def collect_instruments():
             try:
                 if kind == "ecb":
                     s, meta = fn(arg[0], arg[1], full)
+                elif kind == "cnbcspread":
+                    s, meta = fn(arg, full)
                 else:
                     s, meta = fn(arg, full)
                 if s:
@@ -535,7 +607,7 @@ FEEDS = [
     ("Il Sole 24 Ore", "https://www.ilsole24ore.com/rss/finanza.xml", False),
     ("Il Sole 24 Ore", "https://www.ilsole24ore.com/rss/economia.xml", False),
     ("Investing Italia", "https://it.investing.com/rss/news.rss", False),
-    ("FocusRisparmio", "https://www.focusrisparmio.com/feed", False),
+    ("FocusRisparmio", "https://www.focusrisparmio.com/rss", False),
     ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_topstories", False),
     ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_marketpulse", False),
     ("CNBC", "https://www.cnbc.com/id/20910258/device/rss/rss.html", False),
