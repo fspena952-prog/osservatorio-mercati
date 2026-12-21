@@ -303,7 +303,7 @@ def cnbc(sym: str, full: bool):
                 pts.append((f"{t[:4]}-{t[4:6]}-{t[6:8]}", c))
         if pts:
             print(f"  CNBC {sym} {rng}: {len(pts)} barre, da {pts[0][0]} a {pts[-1][0]}, "
-                  f"ultimi {[(p[0], date.fromisoformat(p[0]).strftime('%a'), p[1]) for p in pts[-7:]]}")
+                  "")
         (weekly if rng == "5Y" else daily).update(dict(pts))
     try:
         q = jget("https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?"
@@ -323,6 +323,10 @@ def cnbc(sym: str, full: bool):
     # giornalieri: solo giorni feriali; settimanali (datati nel fine settimana) riportati al venerdì
     # e usati solo prima dell'inizio dello storico giornaliero
     out = {d: v for d, v in daily.items() if date.fromisoformat(d).weekday() < 5}
+    for d, v in sorted(daily.items()):
+        dd = date.fromisoformat(d)
+        if dd.weekday() >= 5:  # quotazione a mercato chiuso: vale per il venerdì solo se manca
+            out.setdefault((dd - timedelta(days=dd.weekday() - 4)).isoformat(), v)
     first_daily = min(out) if out else "9999-12-31"
     for d, v in sorted(weekly.items()):
         dd = date.fromisoformat(d)
