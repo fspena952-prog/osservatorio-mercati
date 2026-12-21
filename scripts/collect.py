@@ -313,7 +313,15 @@ def cnbc(sym: str, full: bool):
         pass
     if not out:
         raise RuntimeError("CNBC: nessun dato")
-    _CNBC[sym] = sorted(out.items())
+    # Le barre settimanali di CNBC sono datate sabato o domenica: le riporto al venerdì
+    # e le tengo solo dove manca il dato giornaliero di quel venerdì.
+    week = {d: v for d, v in out.items() if date.fromisoformat(d).weekday() < 5}
+    for d, v in sorted(out.items()):
+        dd = date.fromisoformat(d)
+        if dd.weekday() >= 5:
+            fri = (dd - timedelta(days=dd.weekday() - 4)).isoformat()
+            week.setdefault(fri, v)
+    _CNBC[sym] = sorted(week.items())
     return _CNBC[sym], {}
 
 
@@ -544,7 +552,8 @@ def collect_instruments():
     for it in I:
         prev_hist = load_prev(f"hist/{it['id']}.json") or {}
         old = [tuple(p) for p in prev_hist.get("d", [])]
-        full = prev_hist.get("full") != TODAY_ROME.isoformat() or len(old) < 30
+        full = (bool(os.environ.get("FORCE_FULL")) or prev_hist.get("full") != TODAY_ROME.isoformat()
+                or len(old) < 30)
         got, meta, used = None, {}, None
         errors = []
         for kind, arg in it["src"]:
@@ -823,7 +832,10 @@ def fmt(v, dec=2):
 
 
 def sgn(v, dec=2):
-    return ("+" if v is not None and v > 0 else "") + fmt(v, dec)
+    if v is None:
+        return "—"
+    r = round(v, dec)
+    return ("+" if r > 0 else "") + fmt(0.0 if r == 0 else r, dec)
 
 
 def dlabel(q):
