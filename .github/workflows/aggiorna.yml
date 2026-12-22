@@ -2,21 +2,14 @@ name: Aggiorna e pubblica
 
 on:
   schedule:
-    # Ogni 5 minuti, tutti i giorni, evitando il minuto 00.
-    - cron: "2 * * * *"
-    - cron: "7 * * * *"
-    - cron: "12 * * * *"
-    - cron: "17 * * * *"
-    - cron: "22 * * * *"
-    - cron: "27 * * * *"
-    - cron: "32 * * * *"
-    - cron: "37 * * * *"
-    - cron: "42 * * * *"
-    - cron: "47 * * * *"
-    - cron: "52 * * * *"
-    - cron: "57 * * * *"
+    # Sessioni di pubblicazione a durata limitata. Una sola attiva e una in attesa.
+    - cron: "12,42 * * * *"
   workflow_dispatch:
     inputs:
+      automatico:
+        description: "Evita duplicati nelle pubblicazioni automatiche"
+        type: boolean
+        default: false
       completo:
         description: "Ricostruisci tutto lo storico"
         type: boolean
@@ -27,16 +20,56 @@ on:
 
 permissions:
   contents: write
-  actions: write
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
+  cadenza:
+    if: github.event_name == 'schedule' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    concurrency:
+      group: cadenza-pubblicazione
+      cancel-in-progress: ${{ github.event_name == 'push' }}
+    timeout-minutes: 125
+    steps:
+      - name: Pianifica le pubblicazioni a intervalli di cinque minuti
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENTO: ${{ github.event_name }}
+        run: |
+          # Il push pubblica già direttamente. Usa scadenze assolute per evitare deriva.
+          # Gli avvii manuali e quelli generati qui non aprono altre sessioni.
+          set -eu
+          start=$(date +%s)
+          end=$((start + 7200))
+          next=$start
+          if [ "$EVENTO" = push ]; then
+            next=$((start + 300))
+          fi
+          failures=0
+          while (( next < end )); do
+            delay=$((next - $(date +%s)))
+            if (( delay > 0 )); then sleep "$delay"; fi
+            if (( $(date +%s) >= end )); then break; fi
+            date -u
+            if timeout 30 gh workflow run aggiorna.yml --repo "$GITHUB_REPOSITORY" --ref main -f automatico=true; then
+              failures=0
+            else
+              echo "::warning::Avvio non confermato"
+              failures=$((failures + 1))
+              if (( failures >= 2 )); then exit 1; fi
+            fi
+            next=$((next + 300))
+          done
+          # Mantieni il turno fino alla scadenza per distanziare la sessione successiva.
+          delay=$((end - $(date +%s)))
+          if (( delay > 0 )); then sleep "$delay"; fi
+
   verifica:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     permissions: {}
     timeout-minutes: 2
@@ -47,14 +80,13 @@ jobs:
         name: Controlla l'ultima raccolta pubblicata
         env:
           URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/status.json
-          EVENTO: ${{ github.event_name }}
-          ORARIO: ${{ github.event.schedule }}
+          AUTOMATICO: ${{ inputs.automatico && !inputs.completo }}
         run: |
           python3 - <<'PY'
           import datetime as dt, json, os, time, urllib.request
           run = True
-          if os.environ['EVENTO'] == 'schedule':
-              print("Orario UTC previsto", os.environ['ORARIO'], "avvio", dt.datetime.now(dt.timezone.utc))
+          if os.environ['AUTOMATICO'] == 'true':
+              print("Avvio automatico UTC", dt.datetime.now(dt.timezone.utc))
               try:
                   with urllib.request.urlopen(os.environ['URL']+'?t='+str(time.time_ns()), timeout=8) as response:
                       data = json.load(response)
@@ -69,6 +101,9 @@ jobs:
           PY
 
   aggiorna:
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     needs: verifica
     if: needs.verifica.outputs.esegui == 'true'
     runs-on: ubuntu-latest
@@ -105,18 +140,6 @@ jobs:
           mkdir -p site/data/archivio
           cp archive/*.json site/data/archivio/ 2>/dev/null || true
           ls site/data/archivio | sort -r | python3 -c "import sys,json;print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))" > site/data/archivio.json
-
-      - name: Mantieni attivo l'aggiornamento automatico
-        # GitHub sospende i workflow programmati dopo 60 giorni senza attività:
-        # una volta al giorno lo riattiviamo via API (operazione innocua se è già attivo).
-        if: github.event.schedule == '7 * * * *'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          h=$(TZ=Europe/Rome date +%H)
-          if [ "$h" = "07" ]; then
-            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/aggiorna.yml/enable" && echo "Workflow confermato attivo" || echo "Riattivazione non riuscita (non blocca il giro)"
-          fi
 
       - uses: actions/configure-pages@v5
       - name: Controlla la pubblicazione e la riservatezza
