@@ -10,6 +10,8 @@ Solo libreria standard: nessuna dipendenza da installare.
 from __future__ import annotations
 
 import csv
+import subprocess
+from html import unescape
 import io
 import json
 import os
@@ -87,7 +89,7 @@ def mark(source: str, ok: bool, err: str = "") -> None:
     s = STATUS.setdefault(source, {"ok": 0, "fail": 0, "lastError": "", "lastOk": None})
     if ok:
         s["ok"] += 1
-        s["lastOk"] = NOW.isoformat()
+        s["lastOk"] = datetime.now(UTC).isoformat()
     else:
         s["fail"] += 1
         s["lastError"] = err
@@ -374,24 +376,84 @@ def stoxx(sym: str, full: bool):
             f"https://stoxx.com/document/Indices/Current/HistoricalData/h_{sym}.txt"]
     for u in urls:
         try:
-            txt = http(u, source="STOXX", tries=1).decode("utf-8", "replace")
+            txt = http(u, source="STOXX", timeout=35, tries=2).decode("utf-8", "replace")
         except RuntimeError:
             continue
         out = []
         for line in txt.splitlines():
             m = re.match(r"^(\d{2})\.(\d{2})\.(\d{4})\s*;\s*\S+\s*;\s*([\d.]+)", line)
-            if m:
-                out.append((f"{m.group(3)}-{m.group(2)}-{m.group(1)}", float(m.group(4))))
+            if m and line.split(";")[1].strip().lower() == sym.lower():
+                try:
+                    d = date(int(m[3]), int(m[2]), int(m[1]))
+                    val = float(m[4])
+                    if d <= TODAY_ROME and 0 < val < 1000:
+                        out.append((d.isoformat(), val))
+                except ValueError:
+                    continue
         if out:
             return sorted(out), {}
     raise RuntimeError("STOXX: file non accessibile")
 
 
-FETCHERS = {"yahoo": yahoo, "fred": fred, "treasury": treasury, "ecb": ecb,
+V2TX_HISTORY = "https://www.investing.com/indices/stoxx-50-volatility-vstoxx-eur-historical-data"
+
+
+def investing_v2tx(sym, full):
+    page = http(V2TX_HISTORY, source="Investing V2TX", timeout=15, tries=2,
+                headers={"Accept-Language": "en-US,en;q=0.9"}).decode("utf-8", "replace")
+    if sym != "v2tx" or not re.search(r"\bV2TX\b", page, re.I):
+        raise ValueError("Identificativo indice assente")
+    for table in re.findall(r"<table\b[^>]*>(.*?)</table>", page, re.I | re.S):
+        rows = []
+        close = None
+        for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", table, re.I | re.S):
+            cells = [" ".join(unescape(re.sub("<[^>]+>", "", x)).split()) for x in
+                     re.findall(r"<t[dh]\b[^>]*>(.*?)</t[dh]>", row, re.I | re.S)]
+            if len(cells) < 3:
+                continue
+            if cells[0] == "Date" and cells[1] in ("Price", "Close") and "Open" in cells:
+                close = 1
+                continue
+            if close is None:
+                continue
+            for fmt in ("%b %d, %Y", "%m/%d/%Y", "%Y-%m-%d"):
+                try:
+                    d = datetime.strptime(cells[0], fmt).date()
+                    v = float(cells[close])
+                    # Only completed days. Never turn a live tick into a closing price.
+                    if d < TODAY_ROME and 0 < v < 1000:
+                        rows.append((d.isoformat(), v))
+                    break
+                except ValueError:
+                    continue
+        if len(dict(rows)) >= 2:
+            return sorted(dict(rows).items()), {}
+    raise ValueError("Nessuna chiusura V2TX verificabile")
+
+
+def validate_v2tx(series, old, fallback):
+    if not series:
+        raise ValueError("Serie vuota")
+    # Require at least the last business day, allowing for market holidays.
+    cutoff = TODAY_ROME - timedelta(days=1)
+    while cutoff.weekday() >= 5 or (cutoff.month, cutoff.day) in ((1,1),(12,24),(12,25),(12,26),(12,31)):
+        cutoff -= timedelta(days=1)
+    if series[-1][0] < cutoff.isoformat() or (old and series[-1][0] < old[-1][0]):
+        raise ValueError("Chiusura V2TX arretrata")
+    if fallback and old:
+        original = dict(old)
+        overlap = [(d, v) for d, v in series if d in original]
+        if not overlap or abs(overlap[-1][1] - original[overlap[-1][0]]) > 0.011:
+            raise ValueError("Chiusure V2TX non coerenti")
+        series = [(d, v) for d, v in series if d not in original] + old
+    return sorted(dict(series).items())
+
+
+FETCHERS = {"investingv2tx": investing_v2tx, "yahoo": yahoo, "fred": fred, "treasury": treasury, "ecb": ecb,
             "bundesbank": bundesbank, "stooq": stooq, "cboe": cboe, "stoxx": stoxx,
             "cnbc": cnbc, "cnbcspread": cnbcspread, "nyfed": nyfed}
 
-SOURCE_LABEL = {"yahoo": "Yahoo Finance", "fred": "FRED", "treasury": "Tesoro USA",
+SOURCE_LABEL = {"investingv2tx": "Investing.com · V2TX", "yahoo": "Yahoo Finance", "fred": "FRED", "treasury": "Tesoro USA",
                 "ecb": "BCE Data API", "bundesbank": "Bundesbank", "stooq": "Stooq",
                 "cboe": "Cboe", "stoxx": "STOXX", "cnbc": "CNBC", "cnbcspread": "CNBC (calcolo)", "nyfed": "Fed di New York",
                 "calc": "Calcolo", "prev": "Ultimo dato salvato"}
@@ -407,7 +469,7 @@ def src_url(kind: str, arg) -> str:
         "bundesbank": "https://www.bundesbank.de/en/statistics/money-and-capital-markets/interest-rates-and-yields",
         "stooq": f"https://stooq.com/q/?s={a}",
         "cboe": "https://www.cboe.com/tradable-products/vix/vix-historical-data",
-        "stoxx": "https://stoxx.com/index/v2tx/",
+        "stoxx": "https://stoxx.com/index/v2tx/", "investingv2tx": V2TX_HISTORY,
         "cnbc": f"https://www.cnbc.com/quotes/{a}",
         "cnbcspread": "https://www.cnbc.com/quotes/IT10Y-IT",
         "nyfed": "https://www.newyorkfed.org/markets/reference-rates/effr",
@@ -451,7 +513,7 @@ inst("estr", "€STR", G_RT, "pct", [("ecb", ("EST", "B.EU000A2X2A25.WT"))], dec
      note="Riferito al giorno operativo precedente.")
 inst("fed", "Fed Funds · limite superiore", G_RT, "pct", [("nyfed", "targetRateTo"), ("fred", "DFEDTARU")],
      dec=2, policy=True, note="Limite superiore dell'intervallo obiettivo, dalla Fed di New York.")
-inst("effr", "Fed Funds effettivo (EFFR)", G_RT, "pct", [("nyfed", "percentRate")], dec=2,
+inst("effr", "Fed Funds effettivo (EFFR)", G_RT, "pct", [("nyfed", "percentRate"), ("fred", "EFFR")], dec=2,
      note="Tasso effettivo sui Fed Funds pubblicato dalla Fed di New York, riferito al giorno operativo precedente.")
 inst("ust2", "Treasury 2 anni", G_RT, "pct", [("fred", "DGS2"), ("treasury", "2 Yr")], dec=3,
      merge=[("treasury", "2 Yr")])
@@ -511,7 +573,7 @@ inst("kbe", "Banche USA · KBE", G_FS, "pt", [("yahoo", "KBE")], "USD")
 
 inst("vix", "VIX", G_VOL, "pt", [("cboe", "VIX"), ("yahoo", "^VIX")],
      note="Volatilità implicita S&P 500 a 30 giorni. Incertezza attesa, non previsione di ribasso.")
-inst("vstoxx", "VSTOXX", G_VOL, "pt", [("stoxx", "v2tx")],
+inst("vstoxx", "VSTOXX", G_VOL, "pt", [("stoxx", "v2tx"), ("investingv2tx", "v2tx")],
      note="Volatilità implicita Euro Stoxx 50 a 30 giorni.")
 inst("skew", "SKEW", G_VOL, "pt", [("cboe", "SKEW"), ("yahoo", "^SKEW")],
      note="Prezzo della protezione dagli eventi estremi sull'S&P 500.")
@@ -589,6 +651,8 @@ def collect_instruments():
                     s, meta = fn(arg, full)
                 else:
                     s, meta = fn(arg, full)
+                if it["id"] == "vstoxx":
+                    s = validate_v2tx(s, old, kind == "investingv2tx")
                 if s:
                     if it["scale"] != 1.0:
                         s = [(d, v * it["scale"]) for d, v in s]
@@ -609,7 +673,7 @@ def collect_instruments():
                     errors.append(f"{SOURCE_LABEL[kind]}: {str(e)[:90]}")
         stale = False
         if got:
-            if used[0] != "calc" and not full:
+            if used[0] != "calc" and (not full or it["id"] == "vstoxx"):
                 got = merge_series(old, got)
             got = cut(got)
         elif old:
@@ -668,7 +732,7 @@ def build_quote(it, s, meta, used, stale, errors, prevq):
         q["source"] += " + " + SOURCE_LABEL[used[2]]
     q["sourceUrl"] = src_url(kind, used[1]) if kind not in ("calc", "prev") else ""
     if stale and prevq:
-        q["source"] = prevq.get("source", "") + " · ultimo dato salvato"
+        q["source"] = prevq.get("source", "").split(" · ultimo dato salvato")[0] + " · ultimo dato salvato"
         q["sourceUrl"] = prevq.get("sourceUrl", "")
     # dato vecchio rispetto ad oggi?
     age = (TODAY_ROME - date.fromisoformat(last_d)).days
@@ -1055,6 +1119,15 @@ def fdate(iso):
 
 
 # --------------------------------------------------------------------------
+SEAL = r"""const crypto=require('node:crypto');
+const {pub,report}=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const key=crypto.randomBytes(32),iv=crypto.randomBytes(12);
+const cipher=crypto.createCipheriv('aes-256-gcm',key,iv);
+const blob=Buffer.concat([cipher.update(JSON.stringify(report),'utf8'),cipher.final(),cipher.getAuthTag()]);
+const wrapped=crypto.publicEncrypt({key:crypto.createPublicKey({key:pub,format:'jwk'}),oaepHash:'sha256',padding:crypto.constants.RSA_PKCS1_OAEP_PADDING},key);
+console.log(JSON.stringify({iv:iv.toString('base64'),wrapped:wrapped.toString('base64'),cipher:blob.toString('base64')}));
+"""
+
 def main():
     os.makedirs(HIST, exist_ok=True)
     t0 = time.time()
@@ -1067,23 +1140,35 @@ def main():
         with open(os.path.join(OUT, name), "w", encoding="utf-8") as f:
             json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
 
+    issues = {k: q.get("errors") for k, q in Q.items() if q.get("errors")}
+    for q in Q.values():
+        q.pop("errors", None)
+    for src in news.get("sources", {}).values():
+        src.pop("error", None)
     dump("quotes.json", {"generatedAt": NOW.isoformat(), "instruments": [Q[i["id"]] for i in I]})
     dump("news.json", news)
     dump("calendar.json", cal)
     dump("briefing.json", brief)
     ok_n = sum(1 for q in Q.values() if q.get("status") == "ok")
-    dump("status.json", {"generatedAt": NOW.isoformat(), "seconds": round(time.time() - t0, 1),
+    report = {"generatedAt": NOW.isoformat(), "seconds": round(time.time() - t0, 1),
                          "instruments": {"total": len(I), "ok": ok_n,
                                          "stale": sum(1 for q in Q.values() if q.get("status") == "vecchio"),
                                          "missing": sum(1 for q in Q.values() if q.get("status") == "assente")},
-                         "sources": STATUS})
+                         "sources": STATUS, "issues": issues}
+    packet = {"generatedAt": report["generatedAt"], "instruments": report["instruments"]}
+    try:
+        pub = jget("https://osservatorio-mercati-francesco.limitlesspuppy2.chatgpt.site/api/diagnostic-key",
+                   timeout=12, tries=2)
+        payload = json.dumps({"pub": pub, "report": report}, ensure_ascii=False)
+        if FRED_KEY:
+            payload = payload.replace(FRED_KEY, "[redacted]")
+        packet["sealed"] = json.loads(subprocess.check_output(
+            ["node", "-e", SEAL], input=payload.encode(), timeout=12))
+    except Exception:
+        print("Diagnostica privata non disponibile. Pubblico solo i conteggi.")
+    dump("status.json", packet)
     print(f"Strumenti: {ok_n}/{len(I)} aggiornati · notizie {len(news['items'])} · "
           f"eventi {len(cal.get('events', []))} · {time.time() - t0:.0f}s")
-    for q in Q.values():
-        if q.get("status") != "ok":
-            print(f"  {q['status']:8} {q['name']}: {'; '.join(q.get('errors', []))}")
-    for k, v in STATUS.items():
-        print(f"  fonte {k}: ok {v['ok']} · errori {v['fail']} {v['lastError']}")
     print("\nGUIDA DEL CONSULENTE")
     for ln in brief["lines"]:
         print(f"  [{ln['kind']}] {ln['text']}")
