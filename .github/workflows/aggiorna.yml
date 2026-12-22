@@ -2,10 +2,8 @@ name: Aggiorna e pubblica
 
 on:
   schedule:
-    # Orari in UTC: ogni 30 minuti dalle 6 alle 23 ora italiana nei giorni feriali
-    - cron: "7,37 5-22 * * 1-5"
-    # Fine settimana: mattina e pomeriggio (cripto e notizie)
-    - cron: "17 8,16 * * 0,6"
+    # Ogni mezz'ora, tutti i giorni. Minuti sfalsati rispetto alle ore di punta UTC.
+    - cron: "7,37 * * * *"
   workflow_dispatch:
     inputs:
       completo:
