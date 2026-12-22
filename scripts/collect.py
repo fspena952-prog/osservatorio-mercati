@@ -681,12 +681,48 @@ def collect_instruments():
             used = ("prev", None)
         series[it["id"]] = got or []
         q = build_quote(it, got or [], meta, used, stale, errors, prev_quotes.get(it["id"]))
+        if it["id"] in ("ust10", "vix") and got and used[0] != "yahoo":
+            try:
+                q = session_quote(it, got, q, errors)
+            except Exception as exc:
+                errors.append(f"Yahoo Finance session: {str(exc)[:90]}")
         results[it["id"]] = q
         if got:
             with open(os.path.join(HIST, f"{it['id']}.json"), "w", encoding="utf-8") as f:
                 json.dump({"id": it["id"], "full": TODAY_ROME.isoformat() if (full and not stale) else prev_hist.get("full"),
                            "d": [[d, round(v, 6)] for d, v in got]}, f, separators=(",", ":"))
     return results, series
+
+
+def session_quote(it, daily, base, errors):
+    """Overlay only a later US observation. Never persist a provisional close in history."""
+    symbol = {"ust10": "^TNX", "vix": "^VIX"}[it["id"]]
+    now = datetime.now(UTC)
+    ny = ZoneInfo("America/New_York")
+    session = now.astimezone(ny).date()
+    if session.weekday() >= 5 or daily[-1][0] >= session.isoformat():
+        return base
+    rows, meta = FETCHERS["yahoo"](symbol, False)
+    if not rows or not meta.get("time"):
+        return base
+    when = datetime.fromisoformat(meta["time"])
+    age = datetime.now(UTC) - when
+    d, value = rows[-1]
+    if (when.astimezone(ny).date() != session or d != session.isoformat()
+            or age < timedelta(0) or age > timedelta(minutes=40)):
+        return base
+    if not (0 < value < (20 if symbol == "^TNX" else 250)):
+        return base
+    # Compare against previous session from the same feed where possible.
+    prior = [p for p in rows[:-1] if p[0] < d]
+    if not prior or prior[-1][0] < daily[-1][0]:
+        return base
+    q = build_quote(it, [prior[-1], (d, value)], {"time": meta["time"], "intraday": True},
+                    ("yahoo", symbol), False, errors, None)
+    q["sessionOverlay"] = True
+    q["dailySource"] = base["source"]
+    q["dailyAsOf"] = base["asOf"]
+    return q
 
 
 def build_quote(it, s, meta, used, stale, errors, prevq):
