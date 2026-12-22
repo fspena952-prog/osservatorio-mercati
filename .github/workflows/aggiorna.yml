@@ -2,8 +2,8 @@ name: Aggiorna e pubblica
 
 on:
   schedule:
-    # Ogni mezz'ora, tutti i giorni. Minuti sfalsati rispetto alle ore di punta UTC.
-    - cron: "7,37 * * * *"
+    # Ogni 5 minuti, tutti i giorni, evitando il minuto 00.
+    - cron: "2-59/5 * * * *"
   workflow_dispatch:
     inputs:
       completo:
@@ -96,6 +96,9 @@ jobs:
         continue-on-error: true
         with:
           path: site
+      - name: Attendi che Pages possa vedere il pacchetto caricato
+        if: steps.upload.outcome == 'success'
+        run: sleep 10
       - id: deploy
         if: steps.upload.outcome == 'success'
         continue-on-error: true
