@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 20
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.retry_deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -74,8 +74,43 @@ jobs:
           fi
 
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - name: Controlla la pubblicazione e la riservatezza
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          root = pathlib.Path('site/data')
+          def read(name):
+              return json.loads((root / (name + '.json')).read_text())
+          report, quotes = read('status'), read('quotes')
+          rows = quotes['instruments']
+          assert rows and len({q['id'] for q in rows}) == len(rows) == report['instruments']['total']
+          assert report['generatedAt'] == quotes['generatedAt']
+          assert set(report) <= {'generatedAt', 'instruments', 'sealed'}
+          assert all('errors' not in q for q in rows)
+          assert all('error' not in item for item in read('news')['sources'].values())
+          if not report.get('sealed'):
+              print('::warning::Diagnostica privata non disponibile')
+          PY
+      - id: upload
+        uses: actions/upload-pages-artifact@v3
+        continue-on-error: true
         with:
           path: site
       - id: deploy
+        if: steps.upload.outcome == 'success'
+        continue-on-error: true
         uses: actions/deploy-pages@v4
+      - name: Attendi la disponibilità del pacchetto
+        if: steps.deploy.outcome != 'success'
+        run: sleep 25
+      - name: Ripubblica il pacchetto con un identificativo distinto
+        if: steps.deploy.outcome != 'success'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          name: pages-retry
+          path: site
+      - id: retry_deploy
+        if: steps.deploy.outcome != 'success'
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: pages-retry
