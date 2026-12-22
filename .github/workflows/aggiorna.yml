@@ -3,7 +3,18 @@ name: Aggiorna e pubblica
 on:
   schedule:
     # Ogni 5 minuti, tutti i giorni, evitando il minuto 00.
-    - cron: "2-59/5 * * * *"
+    - cron: "2 * * * *"
+    - cron: "7 * * * *"
+    - cron: "12 * * * *"
+    - cron: "17 * * * *"
+    - cron: "22 * * * *"
+    - cron: "27 * * * *"
+    - cron: "32 * * * *"
+    - cron: "37 * * * *"
+    - cron: "42 * * * *"
+    - cron: "47 * * * *"
+    - cron: "52 * * * *"
+    - cron: "57 * * * *"
   workflow_dispatch:
     inputs:
       completo:
@@ -25,7 +36,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verifica:
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    outputs:
+      esegui: ${{ steps.orario.outputs.esegui }}
+    steps:
+      - id: orario
+        name: Controlla l'ultima raccolta pubblicata
+        env:
+          URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/status.json
+          EVENTO: ${{ github.event_name }}
+          ORARIO: ${{ github.event.schedule }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt, json, os, time, urllib.request
+          run = True
+          if os.environ['EVENTO'] == 'schedule':
+              print("Orario UTC previsto", os.environ['ORARIO'], "avvio", dt.datetime.now(dt.timezone.utc))
+              try:
+                  with urllib.request.urlopen(os.environ['URL']+'?t='+str(time.time_ns()), timeout=8) as response:
+                      data = json.load(response)
+                  age = time.time() - dt.datetime.fromisoformat(data['generatedAt'].replace('Z','+00:00')).timestamp()
+                  counts = data['instruments']
+                  run = not (0 <= age < 240 and counts['total'] == counts['ok'] > 0)
+                  print(f"Età ultima raccolta {age:.0f} s, esegui={run}")
+              except Exception as error:
+                  print("Stato non verificabile, procedo con la raccolta", type(error).__name__)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              print("esegui=" + str(run).lower(), file=f)
+          PY
+
   aggiorna:
+    needs: verifica
+    if: needs.verifica.outputs.esegui == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
@@ -64,7 +109,7 @@ jobs:
       - name: Mantieni attivo l'aggiornamento automatico
         # GitHub sospende i workflow programmati dopo 60 giorni senza attività:
         # una volta al giorno lo riattiviamo via API (operazione innocua se è già attivo).
-        if: github.event_name == 'schedule'
+        if: github.event.schedule == '7 * * * *'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
