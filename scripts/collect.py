@@ -695,34 +695,76 @@ def collect_instruments():
 
 
 def session_quote(it, daily, base, errors):
-    """Overlay only a later US observation. Never persist a provisional close in history."""
-    symbol = {"ust10": "^TNX", "vix": "^VIX"}[it["id"]]
-    now = datetime.now(UTC)
+    """Only time-stamped US observations. Keep daily series independent."""
     ny = ZoneInfo("America/New_York")
-    session = now.astimezone(ny).date()
-    if session.weekday() >= 5 or daily[-1][0] >= session.isoformat():
+    session = datetime.now(ny).date()
+    today = session.isoformat()
+    if session.weekday() >= 5 or daily[-1][0] >= today:
         return base
-    rows, meta = FETCHERS["yahoo"](symbol, False)
-    if not rows or not meta.get("time"):
-        return base
-    when = datetime.fromisoformat(meta["time"])
-    age = datetime.now(UTC) - when
-    d, value = rows[-1]
-    if (when.astimezone(ny).date() != session or d != session.isoformat()
-            or age < timedelta(0) or age > timedelta(minutes=40)):
-        return base
-    if not (0 < value < (20 if symbol == "^TNX" else 250)):
-        return base
-    # Compare against previous session from the same feed where possible.
-    prior = [p for p in rows[:-1] if p[0] < d]
-    if not prior or prior[-1][0] < daily[-1][0]:
-        return base
-    q = build_quote(it, [prior[-1], (d, value)], {"time": meta["time"], "intraday": True},
-                    ("yahoo", symbol), False, errors, None)
-    q["sessionOverlay"] = True
-    q["dailySource"] = base["source"]
-    q["dailyAsOf"] = base["asOf"]
-    return q
+    bond = it["id"] == "ust10"
+    symbol, ticker = ("^TNX", "US10Y") if bond else ("^VIX", ".VIX")
+
+    def yahoo_live():
+        url = "https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.parse.quote(symbol)
+        res = jget(url+"?interval=5m&range=1d", source="Yahoo Finance", tries=1, timeout=6)["chart"]["result"][0]
+        m = res["meta"]
+        if m["symbol"] != symbol:
+            raise ValueError("symbol")
+        return datetime.fromtimestamp(m["regularMarketTime"], UTC), m["regularMarketPrice"], m.get("previousClose") or m.get("chartPreviousClose")
+
+    def cnbc_live():
+        url = "https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?"
+        data = jget(url+urllib.parse.urlencode(dict(symbols=ticker,requestMethod="itv",noform=1,partnerId=2,fund=1,exthrs=1,output="json")),source="CNBC",tries=1,timeout=6)
+        row = data["FormattedQuoteResult"]["FormattedQuote"][0]
+        if row.get("symbol") != ticker:
+            raise ValueError("symbol")
+        ts = row.get("last_time") or row["last_timedate"]
+        when = datetime.fromisoformat(ts.replace("Z","+00:00"))
+        return when, row["last"], row.get("previous_day_closing") or row.get("prev_close")
+
+    def cboe_live():
+        obj = jget("https://cdn.cboe.com/api/global/delayed_quotes/quotes/_VIX.json",source="Cboe",tries=1,timeout=6)
+        data = obj["data"]
+        when = datetime.fromisoformat(obj["timestamp"].replace("Z","+00:00"))
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=ZoneInfo("America/Chicago"))
+        return when,data["current_price"],data.get("prev_day_close")
+
+    def monthly():
+        rows, meta = FETCHERS["yahoo"](symbol, False)
+        if rows[-1][0]!=today:
+            raise ValueError("data")
+        return datetime.fromisoformat(meta["time"]),rows[-1][1],rows[-2][1] if len(rows)>1 and rows[-2][0]>=daily[-1][0] else None
+
+    sources = [("yahoo", symbol, yahoo_live),("cnbc", ticker, cnbc_live)]
+    if not bond:
+        sources.append(("cboe","VIX",cboe_live))
+    sources.append(("yahoo", symbol, monthly))
+    def price(raw):
+        v = _num(str(raw).replace("%","").strip())
+        return v if v is not None and 0<v<(20 if bond else 250) else None
+    for kind, code, fetch in sources:
+        try:
+            when, raw, prior = fetch()
+            if when.tzinfo is None or when.astimezone(ny).date()!=session:
+                raise ValueError("data o fuso")
+            age = datetime.now(UTC)-when
+            if not timedelta(0)<=age<=timedelta(minutes=40):
+                raise ValueError("orario fuori soglia")
+            last, prev = price(raw), price(prior)
+            if last is None:
+                raise ValueError("valore")
+            rows = [(daily[-1][0],prev)] if prev is not None else []
+            q = build_quote(it, rows+[(today,last)], dict(time=when.astimezone(UTC).isoformat(),intraday=True),
+                            (kind,code),False,errors,None)
+            q.update(sessionOverlay=True,dailySource=base["source"],dailyAsOf=base["asOf"])
+            q["chain"] = list(dict.fromkeys(q["chain"]+["CNBC"]))
+            if kind=="cboe":
+                q["sourceUrl"]="https://www.cboe.com/tradable_products/vix/"
+            return q
+        except Exception as exc:
+            errors.append(f"{fetch.__name__}: {type(exc).__name__} {str(exc)[:65]}")
+    return base
 
 
 def build_quote(it, s, meta, used, stale, errors, prevq):
@@ -1218,4 +1260,5 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
 
