@@ -1150,6 +1150,8 @@ def dlabel(q):
 
 
 def mv(q):
+    if q.get("pairMode") and q["unit"]=="pct":
+        return f"{fmt(q['last'], 4)}% ({sgn(q.get('chg'), 2)} pb)"
     if q.get("unit") == "pct":
         return f"{fmt(q['last'], 2)}% ({sgn(q.get('chg'), 1)} pb)"
     if q.get("unit") == "bp":
@@ -1184,8 +1186,8 @@ def build_briefing(Q, news, cal):
                                                          for q in rates) + ".", [q["id"] for q in rates])
     sp = ok(Q, "spread")
     if sp:
-        trend = "si allarga" if (sp.get("chg") or 0) > 0.5 else "si restringe" if (sp.get("chg") or 0) < -0.5 else "stabile"
-        add("fatto", f"Spread BTP–Bund a {fmt(sp['last'], 0)} pb ({sgn(sp.get('chg'), 1)} pb), {trend}; "
+        trend = "variazione non disponibile" if sp.get("chg") is None else "si allarga" if (sp.get("chg") or 0) > 0.5 else "si restringe" if (sp.get("chg") or 0) < -0.5 else "stabile"
+        add("fatto", f"Spread BTP–Bund a {fmt(sp['last'], 2)} pb ({sgn(sp.get('chg'), 2)} pb), {trend}; "
                      f"dato {dlabel(sp)}.", ["spread"])
     fx = [q for q in (ok(Q, "eurusd"), ok(Q, "dxy")) if q]
     cm = [q for q in (ok(Q, "brent"), ok(Q, "gold")) if q]
