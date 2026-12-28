@@ -283,6 +283,7 @@ def stooq(sym: str, full: bool):
     return out, {}
 
 
+_BOND_TICKS = {}
 _CNBC: dict[str, list] = {}
 
 
@@ -317,8 +318,11 @@ def cnbc(sym: str, full: bool):
         v = _num(str(fq.get("last", "")).replace("%", ""))
         lt = fq.get("last_time") or fq.get("last_timedate") or ""
         m = re.match(r"(\d{4}-\d{2}-\d{2})", lt)
-        if v is not None:
-            daily[m.group(1) if m else TODAY_ROME.isoformat()] = v
+        if v is not None and m and fq.get("symbol")==sym:
+            when=datetime.fromisoformat(lt.replace("Z","+00:00"))
+            if when.tzinfo is not None and when <= datetime.now(UTC):
+                _BOND_TICKS[sym]=(when.astimezone(UTC),v)
+                daily[when.astimezone(ROME).date().isoformat()] = v
     except Exception:  # noqa: BLE001
         pass
     if not daily and not weekly:
@@ -619,6 +623,64 @@ def merge_series(old, new):
 # --------------------------------------------------------------------------
 # Raccolta strumenti
 # --------------------------------------------------------------------------
+def align_euro_bonds(results, previous):
+    """Build the three display quotes atomically. Do not rewrite Bundesbank history."""
+    keys = ("btp10", "bund10", "spread")
+    it, de = "IT10Y-IT", "DE10Y-DE"
+    feeds = [dict(_CNBC.get(sym, [])) for sym in (it, de)]
+    now = datetime.now(UTC)
+    today = now.astimezone(ROME).date().isoformat()
+    def valid(v):
+        return isinstance(v, (int,float)) and -5 < v < 30 and v != 0
+    days = sorted(d for d in feeds[0].keys() & feeds[1].keys()
+                  if d <= today and all(valid(f[d]) for f in feeds))
+    ticks = [_BOND_TICKS.get(sym) for sym in (it, de)]
+    live = all(ticks) and all(timedelta(0) <= now-t[0] <= timedelta(minutes=40)
+                               and t[0].astimezone(ROME).date().isoformat()==today
+                               and valid(t[1]) for t in ticks)
+    live = live and abs(ticks[0][0]-ticks[1][0]) <= timedelta(minutes=5)
+    if live:
+        days = [d for d in days if d < today]+[today]
+        for feed, tick in zip(feeds,ticks):
+            feed[today] = tick[1]
+    elif any(t and t[0].astimezone(ROME).date().isoformat()==today
+             and timedelta(0)<=now-t[0]<=timedelta(minutes=40) for t in ticks):
+        # Never combine one recent tick with an old or undated price.
+        days = [d for d in days if d < today]
+    saved = [previous.get(k,{}) for k in keys]
+    if not live and all(q.get("pairMode") and q.get("asOf")==saved[0].get("asOf") for q in saved):
+        if not days or saved[0]["asOf"]>days[-1] or (saved[0]["asOf"]==today and saved[0].get("time")):
+            for k,q in zip(keys,saved):
+                results[k]=dict(q, pairMode="saved",status="vecchio",intraday=False,
+                                ageDays=(date.fromisoformat(today)-date.fromisoformat(q["asOf"])).days)
+            return
+    if not days:
+        for k in keys:
+            q=results[k]
+            results[k]={field:q[field] for field in ("id","name","group","unit","ccy","note","dec","policy","chain")}
+            results[k].update(status="assente",pairMode="missing",errors=["Nessuna data comune CNBC"])
+        return
+    def values(d):
+        a,b=[round(f[d],4) for f in feeds]
+        return a,b,round((a-b)*100,2)
+    rows=[(d,values(d)) for d in days[-2:]]
+    mode="live" if live else "daily"
+    stale=any(f and max(f)>days[-1] for f in feeds)
+    for idx,k in enumerate(keys):
+        spec=next(x for x in I if x["id"]==k)
+        meta={}
+        if live:
+            ts=ticks[idx][0] if idx<2 else min(t[0] for t in ticks)
+            meta=dict(time=ts.isoformat(),intraday=True)
+        used=("cnbc", (it,de)[idx]) if idx<2 else ("cnbcspread",(it,de))
+        q=build_quote(spec,[(d,v[idx]) for d,v in rows],meta,used,stale,results[k].get("errors",[]),None)
+        q.update(pairMode=mode,dec=4 if idx<2 else 2,sessionOverlay=True,
+                 note="CNBC · BTP e Bund a 10 anni sulla stessa data. Spread in punti base.")
+        if live:
+            q["pairSkewSeconds"]=int(abs((ticks[0][0]-ticks[1][0]).total_seconds()))
+        results[k]=q
+
+
 def collect_instruments():
     results: dict[str, dict] = {}
     series: dict[str, list] = {}
@@ -691,6 +753,7 @@ def collect_instruments():
             with open(os.path.join(HIST, f"{it['id']}.json"), "w", encoding="utf-8") as f:
                 json.dump({"id": it["id"], "full": TODAY_ROME.isoformat() if (full and not stale) else prev_hist.get("full"),
                            "d": [[d, round(v, 6)] for d, v in got]}, f, separators=(",", ":"))
+    align_euro_bonds(results, prev_quotes)
     return results, series
 
 
@@ -1260,5 +1323,6 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
 
 
