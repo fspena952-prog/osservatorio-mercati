@@ -10,6 +10,10 @@ on:
         description: "Evita duplicati nelle pubblicazioni automatiche"
         type: boolean
         default: false
+      recupero:
+        description: "Recupero solo se la raccolta ha almeno sette minuti"
+        type: boolean
+        default: false
       completo:
         description: "Ricostruisci tutto lo storico"
         type: boolean
@@ -68,6 +72,54 @@ jobs:
           delay=$((end - $(date +%s)))
           if (( delay > 0 )); then sleep "$delay"; fi
 
+  sorveglianza:
+    if: github.event_name == 'schedule' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    concurrency:
+      group: controllo-ritardo-mercati
+      cancel-in-progress: ${{ github.event_name == 'push' }}
+    timeout-minutes: 96
+    steps:
+      - name: Controlla ogni minuto e recupera dopo sette minuti
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/status.json
+        run: |
+          python3 -u - <<'PY'
+          import datetime as dt, json, os, subprocess, time, urllib.request
+          start = time.monotonic()
+          retry = 0
+          failures = 0
+          for i in range(90):
+              time.sleep(max(0, start + i*60 - time.monotonic()))
+              try:
+                  with urllib.request.urlopen(os.environ['URL']+'?t='+str(time.time_ns()), timeout=8) as response:
+                      data = json.load(response)
+                  age = time.time() - dt.datetime.fromisoformat(data['generatedAt'].replace('Z','+00:00')).timestamp()
+                  if age < -30 or data['instruments']['total'] <= 0:
+                      raise ValueError('stato non valido')
+                  failures = 0
+                  print(f"Età raccolta {age:.0f} s")
+                  if age < 420:
+                      continue
+              except Exception as exc:
+                  failures += 1
+                  print("Stato non verificabile",type(exc).__name__)
+                  if failures < 7:
+                      continue
+              if time.monotonic() < retry:
+                  continue
+              try:
+                  subprocess.run(['gh','workflow','run','aggiorna.yml','--repo',os.environ['GITHUB_REPOSITORY'],'--ref','main','-f','automatico=true','-f','recupero=true'],timeout=25,check=True)
+                  print("::warning::Richiesta raccolta di recupero")
+                  retry = time.monotonic()+175
+              except (subprocess.SubprocessError,OSError) as exc:
+                  print("::warning::Avvio non confermato",type(exc).__name__)
+          PY
+
   verifica:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
@@ -80,6 +132,7 @@ jobs:
         name: Controlla l'ultima raccolta pubblicata
         env:
           URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/status.json
+          RECUPERO: ${{ inputs.recupero }}
           AUTOMATICO: ${{ inputs.automatico && !inputs.completo }}
         run: |
           python3 - <<'PY'
@@ -92,7 +145,8 @@ jobs:
                       data = json.load(response)
                   age = time.time() - dt.datetime.fromisoformat(data['generatedAt'].replace('Z','+00:00')).timestamp()
                   counts = data['instruments']
-                  run = not (0 <= age < 240 and counts['total'] == counts['ok'] > 0)
+                  limit = 420 if os.environ.get('RECUPERO') == 'true' else 240
+                  run = not (0 <= age < limit and counts['total'] > 0)
                   print(f"Età ultima raccolta {age:.0f} s, esegui={run}")
               except Exception as error:
                   print("Stato non verificabile, procedo con la raccolta", type(error).__name__)
@@ -112,13 +166,42 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url || steps.retry_deploy.outputs.page_url }}
     steps:
+      - id: controllo
+        name: Ricontrolla dopo aver acquisito il turno di pubblicazione
+        env:
+          URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/status.json
+          RECUPERO: ${{ inputs.recupero }}
+          AUTOMATICO: ${{ inputs.automatico && !inputs.completo }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt, json, os, time, urllib.request
+          run = True
+          if os.environ['AUTOMATICO'] == 'true':
+              print("Avvio automatico UTC", dt.datetime.now(dt.timezone.utc))
+              try:
+                  with urllib.request.urlopen(os.environ['URL']+'?t='+str(time.time_ns()), timeout=8) as response:
+                      data = json.load(response)
+                  age = time.time() - dt.datetime.fromisoformat(data['generatedAt'].replace('Z','+00:00')).timestamp()
+                  counts = data['instruments']
+                  limit = 420 if os.environ.get('RECUPERO') == 'true' else 240
+                  run = not (0 <= age < limit and counts['total'] > 0)
+                  print(f"Età ultima raccolta {age:.0f} s, esegui={run}")
+              except Exception as error:
+                  print("Stato non verificabile, procedo con la raccolta", type(error).__name__)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              print("esegui=" + str(run).lower(), file=f)
+          PY
+
       - uses: actions/checkout@v4
+        if: steps.controllo.outputs.esegui == 'true'
 
       - uses: actions/setup-python@v5
+        if: steps.controllo.outputs.esegui == 'true'
         with:
           python-version: "3.12"
 
       - name: Raccolta dati
+        if: steps.controllo.outputs.esegui == 'true'
         env:
           PREV_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
@@ -126,6 +209,7 @@ jobs:
         run: python scripts/collect.py
 
       - name: Archivio giornaliero della Guida
+        if: steps.controllo.outputs.esegui == 'true'
         run: |
           d=$(TZ=Europe/Rome date +%F); h=$(TZ=Europe/Rome date +%H)
           mkdir -p archive
@@ -142,7 +226,9 @@ jobs:
           ls site/data/archivio | sort -r | python3 -c "import sys,json;print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))" > site/data/archivio.json
 
       - uses: actions/configure-pages@v5
+        if: steps.controllo.outputs.esegui == 'true'
       - name: Controlla la pubblicazione e la riservatezza
+        if: steps.controllo.outputs.esegui == 'true'
         run: |
           python - <<'PY'
           import json, pathlib
@@ -160,28 +246,29 @@ jobs:
               print('::warning::Diagnostica privata non disponibile')
           PY
       - id: upload
+        if: steps.controllo.outputs.esegui == 'true'
         uses: actions/upload-pages-artifact@v3
         continue-on-error: true
         with:
           path: site
       - name: Attendi che Pages possa vedere il pacchetto caricato
-        if: steps.upload.outcome == 'success'
+        if: steps.controllo.outputs.esegui == 'true' && steps.upload.outcome == 'success'
         run: sleep 10
       - id: deploy
-        if: steps.upload.outcome == 'success'
+        if: steps.controllo.outputs.esegui == 'true' && steps.upload.outcome == 'success'
         continue-on-error: true
         uses: actions/deploy-pages@v4
       - name: Attendi la disponibilità del pacchetto
-        if: steps.deploy.outcome != 'success'
+        if: steps.controllo.outputs.esegui == 'true' && steps.deploy.outcome != 'success'
         run: sleep 25
       - name: Ripubblica il pacchetto con un identificativo distinto
-        if: steps.deploy.outcome != 'success'
+        if: steps.controllo.outputs.esegui == 'true' && steps.deploy.outcome != 'success'
         uses: actions/upload-pages-artifact@v3
         with:
           name: pages-retry
           path: site
       - id: retry_deploy
-        if: steps.deploy.outcome != 'success'
+        if: steps.controllo.outputs.esegui == 'true' && steps.deploy.outcome != 'success'
         uses: actions/deploy-pages@v4
         with:
           artifact_name: pages-retry
